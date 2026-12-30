@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DriftspireEngine } from './game/engine.ts';
+import type { HudSnapshot, LiveryId } from './game/types.ts';
+import { Hud } from './components/Hud.tsx';
+import { Overlays } from './components/Overlays.tsx';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  score: 0,
+  bestScore: 0,
+  isNewBest: false,
+  distance: 0,
+  speed: 95,
+  speedRatio: 0.25,
+  altitude: 70,
+  boost: 1,
+  isBoosting: false,
+  isRolling: false,
+  rollCooldown: 1,
+  combo: 1,
+  comboTimer: 0,
+  ringsPassed: 0,
+  shardsCollected: 0,
+  grazes: 0,
+  sector: 1,
+  biomeId: 'halcyon',
+  biomeName: 'Halcyon Reach',
+  sectorRoman: 'I',
+  cameraMode: 'chase',
+  muted: false,
+  livery: 'albatross',
+  medal: 'none',
+  crashReason: '',
+  reticleX: 0,
+  reticleY: 0,
+  bankAngle: 0,
+  inThermal: false,
+  nearMissPulse: 0,
+  sunSurge: false,
+  diveCharge: 0,
+  bestCombo: 1,
+  bullseyes: 0,
+  minesShattered: 0,
+  pointsToBest: 0,
+  badges: [],
+  callout: null,
+  fps: 60,
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<DriftspireEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    const engine = new DriftspireEngine(el, (snapshot) => {
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handleStart = useCallback(() => engineRef.current?.startGame(), []);
+  const handleResume = useCallback(() => engineRef.current?.resumeGame(), []);
+  const handleRestart = useCallback(() => engineRef.current?.restartGame(), []);
+  const handleReturnTitle = useCallback(() => engineRef.current?.returnToTitle(), []);
+  const handlePause = useCallback(() => engineRef.current?.pauseGame(), []);
+  const handleToggleMute = useCallback(() => engineRef.current?.toggleMute(), []);
+  const handleCycleCamera = useCallback(() => engineRef.current?.cycleCameraMode(), []);
+  const handleSelectLivery = useCallback((id: LiveryId) => engineRef.current?.setLivery(id), []);
+  const handleTouchBoost = useCallback((active: boolean) => engineRef.current?.setTouchBoost(active), []);
+  const handleTouchRoll = useCallback((dir: number) => engineRef.current?.triggerTouchRoll(dir), []);
+
+  return (
+    <main className="game-shell">
+      <div ref={mountRef} className="game-canvas" />
+      <Hud
+        hud={hud}
+        onToggleMute={handleToggleMute}
+        onPause={handlePause}
+        onCycleCamera={handleCycleCamera}
+        onTouchBoost={handleTouchBoost}
+        onTouchRoll={handleTouchRoll}
+      />
+      <Overlays
+        hud={hud}
+        onStart={handleStart}
+        onResume={handleResume}
+        onRestart={handleRestart}
+        onReturnTitle={handleReturnTitle}
+        onSelectLivery={handleSelectLivery}
+        onToggleMute={handleToggleMute}
+      />
+    </main>
+  );
+}
