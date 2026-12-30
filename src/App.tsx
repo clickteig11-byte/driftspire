@@ -28,6 +28,9 @@ const INITIAL_HUD: HudSnapshot = {
   sectorRoman: 'I',
   cameraMode: 'chase',
   muted: false,
+  invertY: false,
+  bloomEnabled: true,
+  volume: 0.85,
   livery: 'albatross',
   medal: 'none',
   crashReason: '',
@@ -75,6 +78,10 @@ export default function App() {
   const handleSelectLivery = useCallback((id: LiveryId) => engineRef.current?.setLivery(id), []);
   const handleTouchBoost = useCallback((active: boolean) => engineRef.current?.setTouchBoost(active), []);
   const handleTouchRoll = useCallback((dir: number) => engineRef.current?.triggerTouchRoll(dir), []);
+  const handleToggleInvertY = useCallback(() => engineRef.current?.toggleInvertY(), []);
+  const handleToggleBloom = useCallback(() => engineRef.current?.toggleBloom(), []);
+  const handleVolumeChange = useCallback((v: number) => engineRef.current?.setVolume(v), []);
+  const handleCycleBiome = useCallback(() => engineRef.current?.cycleBiome(), []);
 
   return (
     <main className="game-shell">
@@ -95,6 +102,10 @@ export default function App() {
         onReturnTitle={handleReturnTitle}
         onSelectLivery={handleSelectLivery}
         onToggleMute={handleToggleMute}
+        onToggleInvertY={handleToggleInvertY}
+        onToggleBloom={handleToggleBloom}
+        onVolumeChange={handleVolumeChange}
+        onCycleBiome={handleCycleBiome}
       />
     </main>
   );

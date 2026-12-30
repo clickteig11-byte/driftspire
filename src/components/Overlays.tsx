@@ -1,7 +1,16 @@
 import type React from 'react';
-import { Award, ChevronRight, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import { LIVERIES, LIVERY_ORDER } from '../game/types';
-import type { HudSnapshot, LiveryId, MedalTier } from '../game/types';
+import {
+  ArrowUpDown,
+  Award,
+  ChevronRight,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { BIOME_ORDER, BIOMES, LIVERIES, LIVERY_ORDER } from '../game/types';
+import type { BiomeId, HudSnapshot, LiveryId, MedalTier } from '../game/types';
 
 export interface OverlaysProps {
   hud: HudSnapshot;
@@ -11,7 +20,17 @@ export interface OverlaysProps {
   onReturnTitle: () => void;
   onSelectLivery: (id: LiveryId) => void;
   onToggleMute: () => void;
+  onToggleInvertY?: () => void;
+  onToggleBloom?: () => void;
+  onVolumeChange?: (volume: number) => void;
+  onCycleBiome?: () => void;
 }
+
+const BIOME_SHORT_LABELS: Record<BiomeId, string> = {
+  halcyon: 'Halcyon',
+  saffron: 'Saffron',
+  vermilion: 'Vermilion',
+};
 
 const MEDAL_LABELS: Record<MedalTier, string> = {
   ace: 'ACE',
@@ -88,6 +107,10 @@ export function Overlays({
   onReturnTitle,
   onSelectLivery,
   onToggleMute,
+  onToggleInvertY,
+  onToggleBloom,
+  onVolumeChange,
+  onCycleBiome,
 }: OverlaysProps): React.JSX.Element | null {
   if (hud.phase === 'playing') {
     return null;
@@ -98,6 +121,13 @@ export function Overlays({
       e.currentTarget.blur();
       action();
     };
+
+  const invertY = Boolean(hud.invertY);
+  const bloomEnabled = hud.bloomEnabled ?? true;
+  const rawVolume = typeof hud.volume === 'number' && Number.isFinite(hud.volume) ? hud.volume : 0.7;
+  const volume = Math.max(0, Math.min(1, rawVolume));
+  const displayVolumePct = Math.round((hud.muted ? 0 : volume) * 100);
+  const biomeShortLabel = BIOME_SHORT_LABELS[hud.biomeId] ?? hud.biomeName;
 
   /* ─── 1. Title Overlay (Asymmetric Poetic Framing over Live Sky) ───────── */
   if (hud.phase === 'title') {
@@ -157,27 +187,55 @@ export function Overlays({
             <LiveryPicker selected={hud.livery} onSelect={onSelectLivery} variant="sky" />
           </div>
 
-          <div className="title-keys" aria-label="Flight controls">
-            <span className="key-hint">
-              <kbd className="keycap">WASD</kbd>
-              <span>Steer</span>
-            </span>
-            <span className="key-hint">
-              <kbd className="keycap">SHIFT</kbd>
-              <span>Boost</span>
-            </span>
-            <span className="key-hint">
-              <kbd className="keycap">Q / E</kbd>
-              <span>Roll</span>
-            </span>
-            <span className="key-hint">
-              <kbd className="keycap">V</kbd>
-              <span>Camera</span>
-            </span>
-            <span className="key-hint">
-              <kbd className="keycap">M</kbd>
-              <span>Audio</span>
-            </span>
+          <div className="title-bottom-bar">
+            <div className="title-keys" aria-label="Flight controls">
+              <span className="key-hint">
+                <kbd className="keycap">WASD</kbd>
+                <span>Steer</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">SHIFT</kbd>
+                <span>Boost</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">Q / E</kbd>
+                <span>Roll</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">V</kbd>
+                <span>Camera</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">M</kbd>
+                <span>Audio</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="title-biome-pill"
+              onClick={onCycleBiome ? handleAction(onCycleBiome) : undefined}
+              title={`Preview sky mood: ${hud.biomeName} (B)`}
+              aria-label={`Preview biome mood, currently ${biomeShortLabel}. Press B to cycle.`}
+            >
+              <span className="title-biome-dots" aria-hidden="true">
+                {BIOME_ORDER.map((id) => {
+                  const p = BIOMES[id];
+                  const active = id === hud.biomeId;
+                  return (
+                    <span
+                      key={id}
+                      className={`title-biome-dot${active ? ' is-active' : ''}`}
+                      style={{
+                        background: `linear-gradient(135deg, ${p.skyHorizon}, ${p.oceanShallow})`,
+                      }}
+                    />
+                  );
+                })}
+              </span>
+              <span className="title-biome-name">{biomeShortLabel}</span>
+              <kbd className="keycap title-biome-key">B</kbd>
+            </button>
           </div>
         </section>
       </div>
@@ -236,6 +294,55 @@ export function Overlays({
               <span>Title</span>
               <ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" />
             </button>
+
+            <div className="panel-divider" />
+
+            <div className="panel-settings-strip" aria-label="Flight settings">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={invertY}
+                className={`setting-toggle${invertY ? ' is-active' : ''}`}
+                onClick={onToggleInvertY ? handleAction(onToggleInvertY) : undefined}
+                title="Invert pitch axis"
+              >
+                <ArrowUpDown size={12} strokeWidth={2.2} aria-hidden="true" />
+                <span>Invert Y</span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bloomEnabled}
+                className={`setting-toggle${bloomEnabled ? ' is-active' : ''}`}
+                onClick={onToggleBloom ? handleAction(onToggleBloom) : undefined}
+                title="Toggle atmospheric sun bloom"
+              >
+                <Sparkles size={12} strokeWidth={2.2} aria-hidden="true" />
+                <span>Bloom</span>
+              </button>
+
+              <label className="setting-slider-wrap" title={`Master volume: ${displayVolumePct}%`}>
+                {hud.muted || volume === 0 ? (
+                  <VolumeX size={13} strokeWidth={2.1} className="setting-slider-icon" aria-hidden="true" />
+                ) : (
+                  <Volume2 size={13} strokeWidth={2.1} className="setting-slider-icon" aria-hidden="true" />
+                )}
+                <input
+                  type="range"
+                  className="brass-slider"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hud.muted ? 0 : volume}
+                  aria-label="Master volume"
+                  style={{ ['--vol-pct' as string]: `${displayVolumePct}%` }}
+                  onChange={(e) => {
+                    onVolumeChange?.(Number(e.target.value));
+                  }}
+                />
+              </label>
+            </div>
 
             <div className="panel-divider" />
 

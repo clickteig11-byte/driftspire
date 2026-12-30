@@ -1,31 +1,27 @@
 # DRIFTSPIRE
 
-A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR textures**, and zero-dependency **Web Audio synthesis**.
+A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR + Sobel normal maps**, **PMREM sky IBL**, **multi-touch mobile controls**, and zero-dependency **Web Audio synthesis**.
 
-**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Full Visual Showcase & Screenshots](SHOWCASE.md)**
+**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Full Showcase & All 8 Screenshots](SHOWCASE.md)**
 
-![DRIFTSPIRE golden-hour flight approaching the marble arch and ring gate](docs/screenshots/01-golden-hour-approach.png)
+![DRIFTSPIRE Vermilion Dusk village with glowing amber windows and antique gold rings](docs/screenshots/06-vermilion-dusk-village.png)
 
-![DRIFTSPIRE Cinema Orbit close-up of the Kestrel glider](docs/screenshots/04-cinema-orbit-hero.png)
+![DRIFTSPIRE Cinema Orbit 3/4 hero close-up of the Albatross glider](docs/screenshots/03-cinema-hero-halcyon.png)
 
-## Features
+## Highlights
 
-- **Custom GLSL Sky, Ocean & Clouds**: Rayleigh/Mie sunlit sky dome with animated cirrus FBM clouds, grid-snapped Gerstner wave ocean with specular glints & crest foam, wrap-lit instanced cumulus cloud banks, and atmospheric horizon silhouettes.
-- **3 Shifting Biomes**: Smooth lighting, sky, ocean, and soundtrack transitions across *Halcyon Reach*, *Saffron Archipelago*, and *Vermilion Spire*.
-- **Sculpted Racing Glider**: Lofted airframe with cambered gull-dihedral wings, articulated ailerons/elevator/rudder, spinning wooden propeller + blur disc, glass canopy, authentic port/starboard nav lights, boost exhaust plume, and corkscrewing world-space wingtip ribbons. Switch freely between **Albatross**, **Kestrel**, and **Heron** liveries.
-- **Addictive Arcade Flow**: `SUNSURGE ×2` hyperflow mode at ×5+ combo, Dive-to-Slingshot boosts, Bullseye micro-hitstop, escalating near-miss grazes, magnetic shard combo extensions, barrel-roll mine shattering, live medal rank promotions, and earned Flight Badges.
-- **Procedural Web Audio Soundscape**: Velocity-reactive wind rush, warm propeller hum, generative major-9th biome pad, Lydian ring-gate marimba/bell chords, pentatonic shard arpeggios, Doppler graze whooshes, and brass sector fanfares.
-- **5 Set-Piece Archipelago Archetypes**: *Twin Arch Canyon*, *Spire Ring-Run*, *Windmill Atoll*, *Hanging Bridge Thread*, and *Grand Sanctuary Gate*, chained along a smooth continuous C¹ Hermite spline corridor.
+- **Single Linear HDR Pipeline & Live Sky IBL**: `HalfFloatType` `EffectComposer` + restrained `UnrealBloomPass` + split-tone film grade + `OutputPass` (ACES Filmic once!) + `PMREMGenerator` sky reflections with a warm frontal champagne-gold bounce lobe.
+- **Handcrafted World (Zero External 3D Assets)**: Multi-tier karst islands, world-space triplanar limestone/marble/meadow shading, warm travertine triumphal arch with sunburst keystone & anchored garlands, cascading cliff waterfalls into billowing splash foam, Mediterranean terracotta villages with glowing dusk windows & chimney smoke, rim-anchored ivy, organic foliage, and 58 animated soaring seabirds/gulls.
+- **3 Shifting Biomes**: *Halcyon Reach* (Golden Dawn) → *Saffron Archipelago* (Cobalt Noon) → *Vermilion Spire* (Coral Dusk).
+- **Sculpted *Albatross* Airframe**: 512×512 riveted enamel hull & doped-linen ribbed wing maps, radial 2-blade motion-blur prop arc, tapered airfoil control surfaces, authentic crimson/emerald nav lights, 3-tier Mach-cone boost plume, silky wingtip ribbons, and 3 liveries (*Albatross*, *Kestrel*, *Heron*).
+- **Mobile-First Multi-Touch Playability**: Floating relative virtual brass thumbstick (dedicated `pointerId`, deadzone, safe-area insets, haptic vibration, portrait & landscape phone layouts).
+- **Max-Dopamine Flow**: `SUNSURGE ×2` hyperflow mode, Dive-to-Slingshot boosts, Bullseye micro-hitstop, escalating near-miss grazes, magnetic shard combo extensions, barrel-roll mine shattering, live medal promotions, and earned Flight Badges.
+- **Procedural Web Audio**: Velocity-reactive wind, warm prop hum, major-9th biome pad, Lydian ring chords, pentatonic shard arpeggios, Doppler graze whooshes, and brass sector fanfares.
 
 ## Controls
 
-- `WASD` / `Arrow Keys` / Pointer Drag — Steer
-- `Shift` / `Space` — Boost
-- `Q` / `E` / `C` (or double-tap `A`/`D`) — Barrel Roll
-- `V` — Cycle Camera (`Chase` / `Close` / `Cinema Orbit`)
-- `M` — Mute / Unmute Audio
-- `P` / `Esc` — Pause
-- `R` — Instant Restart
+- **Mobile**: Drag anywhere to steer with the floating brass thumbstick; right-thumb **BOOST** (hold) and **↺ / ↻** roll buttons.
+- **Desktop**: `WASD` / `Arrow Keys` / Drag — Steer · `Shift` / `Space` — Boost · `Q`/`E`/`C` (or double-tap) — Barrel Roll · `V` — Camera (`Chase` / `Close` / `Cinema 3/4`) · `F` — Photo-Freeze · `B` — Biome Preview · `M` — Mute · `P`/`Esc` — Pause · `R` — Restart.
 
 ## Local Development
 
@@ -35,24 +31,4 @@ npm run dev      # Start dev server
 npm run lint     # Run oxlint
 npm run build    # Typecheck (tsc -b) + Vite production build
 npm run preview  # Preview production build
-```
-
-## Architecture
-
-```text
-src/
-├── App.tsx                  # Thin React shell mounting engine + HUD + Overlays
-├── index.css                # Sunlit Mediterranean vellum design system & animations
-├── components/
-│   ├── Hud.tsx              # Diegetic SVG avionics, reticle, top scrim, SUNSURGE HUD
-│   └── Overlays.tsx         # Live attract Title Screen, Pause modal, Flight Telemetry
-└── game/
-    ├── types.ts             # Shared types, biome palettes, liveries, constants
-    ├── textures.ts          # Deterministic procedural PBR Canvas2D textures
-    ├── environment.ts       # GLSL sky dome, ocean shader, instanced clouds, biome rig
-    ├── aircraft.ts          # Sculpted glider, articulated surfaces, wingtip ribbons
-    ├── fx.ts                # Zero-allocation pooled particles, shockwaves, speed streaks
-    ├── worldGen.ts          # C¹ Hermite floating archipelago set-piece generator
-    ├── audio.ts             # Procedural Web Audio synthesizer & dynamic flight beds
-    └── engine.ts            # Three.js + EffectComposer loop, physics, dopamine systems
 ```

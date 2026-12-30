@@ -4,6 +4,8 @@ export interface AudioEngine {
   unlock: () => void;
   setMuted: (muted: boolean) => void;
   isMuted: () => boolean;
+  setVolume: (volume: number) => void;
+  getVolume: () => number;
   setBiome: (biomeId: BiomeId) => void;
   updateFlight: (
     dt: number,
@@ -642,21 +644,40 @@ export function createAudioEngine(): AudioEngine {
     }
   }
 
-  function setMuted(nextMuted: boolean): void {
-    muted = nextMuted;
+  let userVolume = 0.85;
+
+  function applyMasterGain(): void {
     if (ctx && masterGain) {
       const now = ctx.currentTime;
+      const target = muted ? 0 : MASTER_VOLUME * userVolume;
       try {
         masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, now, 0.045);
+        masterGain.gain.setTargetAtTime(target, now, 0.045);
       } catch {
         // Safe fallback
       }
     }
   }
 
+  function setMuted(nextMuted: boolean): void {
+    muted = nextMuted;
+    applyMasterGain();
+  }
+
   function isMuted(): boolean {
     return muted;
+  }
+
+  function setVolume(volume: number): void {
+    userVolume = Math.max(0, Math.min(1, volume));
+    if (userVolume > 0 && muted) {
+      muted = false;
+    }
+    applyMasterGain();
+  }
+
+  function getVolume(): number {
+    return userVolume;
   }
 
   function setBiome(biomeId: BiomeId): void {
@@ -1488,6 +1509,8 @@ export function createAudioEngine(): AudioEngine {
     unlock,
     setMuted,
     isMuted,
+    setVolume,
+    getVolume,
     setBiome,
     updateFlight,
     playRing,

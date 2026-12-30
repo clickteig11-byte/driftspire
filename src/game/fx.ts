@@ -21,101 +21,226 @@ export interface FxSystem {
 }
 
 // Pool capacities
-const GLOW_MAX = 420;
-const PUFF_MAX = 160;
-const PETAL_MAX = 64;
+const GLOW_MAX = 320;
+const PUFF_MAX = 140;
+const PETAL_MAX = 96;
 const DEBRIS_MAX = 64;
 const RING_MAX = 12;
 const CONE_MAX = 4;
-const POLLEN_COUNT = 320;
-const STREAK_COUNT = 96;
+const POLLEN_COUNT = 260;
+const STREAK_COUNT = 56;
 
 // Ambient volume dimensions around player
-const POLLEN_HALF_X = 56;
+const POLLEN_HALF_X = 58;
 const POLLEN_HALF_Y = 34;
-const POLLEN_HALF_Z = 78;
+const POLLEN_HALF_Z = 82;
 
-const STREAK_SPAN_Z = 135;
+// Tapered air-stream ribbon outer peripheral shell (strictly clears aircraft & ring gate)
+const STREAK_SPAN_Z = 148;
+const STREAK_LEAD_Z = -112;
+const STREAK_TRAIL_Z = 36;
+const STREAK_RAD_X_MIN = 18.5;
+const STREAK_RAD_Y_MIN = 13.5;
+const STREAK_RAD_SPAN = 24.0;
+
+// Ring shader crest position inside PlaneGeometry(2,2) local radius [0..1]
+const RING_CREST_FACTOR = 1.0 - 0.055 * 1.15;
 
 // ---------------------------------------------------------------------------
-// Internal Canvas Textures (no external imports)
+// Internal Canvas Textures (zero external imports)
 // ---------------------------------------------------------------------------
 
+/**
+ * Pure silky radial Gaussian bokeh glow with delicate warm airy falloff.
+ * Zero cross-stars, zero sharp rays, zero hard clipped edges.
+ */
 function makeGlowTexture(): THREE.CanvasTexture {
+  const size = 64;
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d');
   if (ctx) {
-    // Crisp 4-point starburst core inside a soft sunlit halo
-    const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
-    g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-    g.addColorStop(0.22, 'rgba(255, 248, 224, 0.85)');
-    g.addColorStop(0.55, 'rgba(255, 222, 148, 0.28)');
-    g.addColorStop(1.0, 'rgba(255, 200, 110, 0.0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 64);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const half = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x - half) / half;
+        const dy = (y - half) / half;
+        const r = Math.sqrt(dx * dx + dy * dy);
+        const idx = (y * size + x) * 4;
+        if (r >= 1.0) {
+          data[idx] = 255;
+          data[idx + 1] = 240;
+          data[idx + 2] = 200;
+          data[idx + 3] = 0;
+          continue;
+        }
+        // Smooth dual-Gaussian bokeh core + airy outer falloff, cosine-windowed to 0 at r=1
+        const core = Math.exp(-r * r * 11.5);
+        const halo = Math.exp(-r * r * 3.8) * 0.42;
+        const edgeWin = Math.pow(Math.max(0, 1.0 - r * r), 1.6);
+        const alpha = Math.min(1.0, (core + halo) * edgeWin);
 
-    // Subtle crisp star rays
-    ctx.save();
-    ctx.translate(32, 32);
-    ctx.fillStyle = 'rgba(255, 255, 245, 0.55)';
-    for (let i = 0; i < 2; i++) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 26, 2.2, (i * Math.PI) / 2, 0, Math.PI * 2);
-      ctx.fill();
+        // Warm ivory core -> champagne gold outer halo
+        const warm = Math.min(1.0, r * 1.35);
+        data[idx] = 255;
+        data[idx + 1] = Math.round(252 - warm * 34);
+        data[idx + 2] = Math.round(240 - warm * 78);
+        data[idx + 3] = Math.round(alpha * 255);
+      }
     }
-    ctx.restore();
+    ctx.putImageData(img, 0, 0);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
 }
 
+/**
+ * Soft multi-lobe painterly cloud/mist puff for thermal vapor & crash dust.
+ */
 function makePuffTexture(): THREE.CanvasTexture {
+  const size = 64;
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d');
   if (ctx) {
-    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-    g.addColorStop(0.0, 'rgba(255, 250, 238, 0.95)');
-    g.addColorStop(0.45, 'rgba(242, 230, 210, 0.62)');
-    g.addColorStop(0.78, 'rgba(220, 205, 185, 0.20)');
-    g.addColorStop(1.0, 'rgba(210, 196, 178, 0.0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 64);
+    const lobes: ReadonlyArray<readonly [number, number, number, number]> = [
+      [32, 32, 26, 0.56],
+      [23, 28, 17, 0.34],
+      [41, 30, 18, 0.32],
+      [31, 41, 16, 0.28],
+    ];
+    for (const [lx, ly, lr, la] of lobes) {
+      const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, lr);
+      g.addColorStop(0.0, `rgba(252, 248, 240, ${la})`);
+      g.addColorStop(0.45, `rgba(238, 230, 218, ${la * 0.62})`);
+      g.addColorStop(0.78, `rgba(220, 212, 200, ${la * 0.20})`);
+      g.addColorStop(1.0, 'rgba(210, 202, 190, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
 }
 
+/**
+ * Delicate Gaussian backlit pollen mote — soft circular falloff, zero spikes.
+ */
 function makePollenTexture(): THREE.CanvasTexture {
+  const size = 32;
   const c = document.createElement('canvas');
-  c.width = 32;
-  c.height = 32;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d');
   if (ctx) {
-    const g = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
-    g.addColorStop(0.0, 'rgba(255, 255, 244, 1.0)');
-    g.addColorStop(0.4, 'rgba(255, 238, 194, 0.68)');
-    g.addColorStop(1.0, 'rgba(255, 224, 160, 0.0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 32, 32);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const half = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x - half) / half;
+        const dy = (y - half) / half;
+        const r = Math.sqrt(dx * dx + dy * dy);
+        const idx = (y * size + x) * 4;
+        if (r >= 1.0) {
+          data[idx + 3] = 0;
+          continue;
+        }
+        const g = Math.exp(-r * r * 6.2) * Math.pow(1.0 - r * r, 1.4);
+        data[idx] = 255;
+        data[idx + 1] = Math.round(248 - r * 24);
+        data[idx + 2] = Math.round(224 - r * 52);
+        data[idx + 3] = Math.round(Math.min(1.0, g) * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Feathered tapered diamond/ribbon wind-streak texture (length along V/Y).
+ * Leading tip at top (v=1), gentle fuller belly around v=0.64, wispy trailing tail to v=0.
+ */
+function makeStreakTexture(): THREE.CanvasTexture {
+  const w = 32;
+  const h = 128;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
+    const halfW = (w - 1) * 0.5;
+    for (let y = 0; y < h; y++) {
+      // Canvas y=0 is top (uv.y = 1.0 leading edge), y=h-1 is bottom (uv.y = 0.0 tail)
+      const v = 1.0 - y / (h - 1);
+      // Tapered slipstream profile: crisp leading taper, soft elongated tail
+      const lead = Math.pow(Math.max(0.0, 1.0 - v), 0.72);
+      const tail = Math.pow(Math.max(0.0, v), 1.35);
+      const lengthAlpha = Math.min(1.0, lead * tail * 3.15);
+      // Width narrows delicately toward both tips
+      const widthEnvelope = 0.14 + 0.86 * Math.sin(Math.pow(v, 0.78) * Math.PI);
+
+      for (let x = 0; x < w; x++) {
+        const u = Math.abs((x - halfW) / halfW);
+        const normX = u / Math.max(0.08, widthEnvelope);
+        const crossAlpha =
+          normX >= 1.0 ? 0.0 : Math.exp(-normX * normX * 4.4) * Math.pow(1.0 - normX * normX, 1.2);
+        const alpha = Math.min(1.0, lengthAlpha * crossAlpha);
+        const idx = (y * w + x) * 4;
+        data[idx] = 255;
+        data[idx + 1] = 250;
+        data[idx + 2] = 236;
+        data[idx + 3] = Math.round(alpha * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Refined curved silk petal silhouette for festival rings, shards, and thermal leaves.
+ */
+function makeSilkPetalGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(0.32, 0.68, 2, 4);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const yn = y / 0.34; // [-1, 1]
+    // Taper to crisp silk diamond/leaf silhouette
+    const taper = Math.max(0.04, 1.0 - Math.pow(Math.abs(yn), 1.45));
+    // Gentle painterly camber curve along length and across spine
+    const camberZ = -yn * yn * 0.09 + Math.abs(x) * 0.14;
+    pos.setXYZ(i, x * taper * 1.15, y, camberZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 // ---------------------------------------------------------------------------
-// Custom Shader Builders
+// Custom Shader Builders (strictly bloom-safe, linear RGB <= 1.0)
 // ---------------------------------------------------------------------------
 
 function createPointParticleMaterial(
   tex: THREE.Texture,
   additive: boolean,
+  maxAlpha: number,
+  maxPointSize: number,
+  nearFadeEnd: number,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -123,49 +248,61 @@ function createPointParticleMaterial(
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     uniforms: {
       uMap: { value: tex },
-      uPixelScale: { value: 360.0 },
+      uPixelScale: { value: 330.0 },
+      uMaxAlpha: { value: maxAlpha },
+      uMaxPointSize: { value: maxPointSize },
+      uNearFadeEnd: { value: nearFadeEnd },
     },
     vertexShader: /* glsl */ `
       attribute float aSize;
       attribute float aAlpha;
       attribute vec3 aColor;
       uniform float uPixelScale;
+      uniform float uMaxPointSize;
+      uniform float uNearFadeEnd;
       varying float vAlpha;
       varying vec3 vColor;
       void main() {
-        vAlpha = aAlpha;
-        vColor = aColor;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        float dist = max(1.0, -mv.z);
-        gl_PointSize = clamp(aSize * (uPixelScale / dist), 0.0, 128.0);
+        float dist = max(0.5, -mv.z);
+        float nearFade = smoothstep(uNearFadeEnd * 0.25, uNearFadeEnd, dist);
+        vAlpha = aAlpha * nearFade;
+        vColor = clamp(aColor, 0.0, 0.96);
+        gl_PointSize = clamp(aSize * (uPixelScale / dist), 0.0, uMaxPointSize);
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uMap;
+      uniform float uMaxAlpha;
       varying float vAlpha;
       varying vec3 vColor;
       void main() {
         if (vAlpha <= 0.004) discard;
         vec4 tex = texture2D(uMap, gl_PointCoord);
-        float a = tex.a * vAlpha;
+        float a = min(tex.a * vAlpha, uMaxAlpha);
         if (a <= 0.004) discard;
-        gl_FragColor = vec4(vColor * tex.rgb, a);
+        gl_FragColor = vec4(clamp(vColor * tex.rgb, 0.0, 0.96), a);
       }
     `,
   });
 }
 
+/**
+ * Crisp golden-brass ripple ring rendered with NormalBlending so the glider
+ * inside the aperture remains 100% razor-sharp with ZERO white-out bloom.
+ */
 function createShockRingMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
-      uColor: { value: new THREE.Color('#ffd87a') },
+      uColor: { value: new THREE.Color('#e8be63') },
       uOpacity: { value: 0.0 },
-      uThickness: { value: 0.16 },
+      uThickness: { value: 0.055 },
+      uSeed: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vLocal;
@@ -178,31 +315,42 @@ function createShockRingMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColor;
       uniform float uOpacity;
       uniform float uThickness;
+      uniform float uSeed;
       varying vec2 vLocal;
       void main() {
         float r = length(vLocal);
         if (r > 1.0) discard;
-        float dist = abs(r - (1.0 - uThickness));
-        float band = 1.0 - smoothstep(0.0, uThickness, dist);
-        float core = 1.0 - smoothstep(0.0, uThickness * 0.35, dist);
-        vec3 col = mix(uColor, vec3(1.0, 0.98, 0.9), core * 0.65);
-        float a = (band * 0.85 + core * 0.35) * uOpacity;
-        if (a < 0.005) discard;
-        gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+        float crest = 1.0 - uThickness * 1.15;
+        float dist = abs(r - crest);
+        float outerBand = 1.0 - smoothstep(0.0, uThickness * 1.08, dist);
+        float coreLine = 1.0 - smoothstep(0.0, uThickness * 0.34, dist);
+        float ang = atan(vLocal.y, vLocal.x);
+        float shimmer = 0.84 + 0.16 * sin(ang * 9.0 + uSeed);
+        vec3 coreHighlight = min(uColor * 1.22 + vec3(0.05, 0.04, 0.01), vec3(0.96));
+        vec3 col = mix(uColor, coreHighlight, coreLine * 0.42);
+        col = clamp(col, 0.0, 0.96);
+        float a = (outerBand * 0.56 + coreLine * 0.52) * shimmer * uOpacity;
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(col, min(a, 0.55));
       }
     `,
   });
 }
 
+/**
+ * Translucent tapered vortex ring wrapping cleanly behind the wings during barrel rolls.
+ * NormalBlending + subtle ivory-gold helical wind shimmer (max opacity 0.36).
+ */
 function createWindConeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
-      uColor: { value: new THREE.Color('#fff4d4') },
+      uColor: { value: new THREE.Color('#f4e8cd') },
       uOpacity: { value: 0.0 },
+      uScroll: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -214,13 +362,103 @@ function createWindConeMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uOpacity;
+      uniform float uScroll;
       varying vec2 vUv;
       void main() {
         float edge = sin(vUv.y * 3.14159265);
-        float swirl = 0.7 + 0.3 * sin(vUv.x * 37.699 + vUv.y * 10.0);
-        float a = edge * edge * swirl * uOpacity;
-        if (a < 0.005) discard;
-        gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
+        float edgeMask = pow(max(0.0, edge), 2.1);
+        float helixA = 0.55 + 0.45 * sin(vUv.x * 37.699 + vUv.y * 11.0 + uScroll);
+        float helixB = 0.72 + 0.28 * cos(vUv.x * 18.85 - vUv.y * 7.5 + uScroll * 0.65);
+        float a = edgeMask * helixA * helixB * uOpacity;
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(clamp(uColor, 0.0, 0.96), min(a, 0.36));
+      }
+    `,
+  });
+}
+
+/**
+ * Axial-billboarded tapered air-stream wind-ribbons.
+ * Faces camera cleanly around the flight velocity axis from any orbit angle,
+ * bows gently along its span, and fades smoothly when viewed end-on.
+ */
+function createStreakRibbonMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: tex },
+      uAxis: { value: new THREE.Vector3(0, 0, -1) },
+      uOpacity: { value: 0.0 },
+      uLenScale: { value: 1.0 },
+      uWidthScale: { value: 1.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSeed;
+      attribute float aWidth;
+      attribute float aLength;
+      attribute float aCurve;
+      attribute vec3 aTint;
+
+      uniform vec3 uAxis;
+      uniform float uOpacity;
+      uniform float uLenScale;
+      uniform float uWidthScale;
+      uniform float uTime;
+
+      varying vec2 vUv;
+      varying float vFade;
+      varying vec3 vTint;
+
+      void main() {
+        vUv = uv;
+        vTint = clamp(aTint, 0.0, 0.96);
+
+        vec3 center = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vec3 axis = normalize(uAxis);
+
+        vec3 toCam = cameraPosition - center;
+        float camDist = length(toCam);
+        vec3 viewDir = camDist > 0.001 ? toCam / camDist : vec3(0.0, 0.0, 1.0);
+
+        // Smoothly fade when looking down the central flight axis
+        float align = abs(dot(axis, viewDir));
+        float angleFade = 1.0 - smoothstep(0.84, 0.96, align);
+
+        vec3 sideRaw = cross(axis, viewDir);
+        float sideLen = length(sideRaw);
+        vec3 side = sideLen > 0.001 ? sideRaw / sideLen : vec3(1.0, 0.0, 0.0);
+
+        float arch = sin(uv.y * 3.14159265);
+        float sWave = sin(uv.y * 6.2831853) * (0.35 + 0.65 * arch);
+        float bow = (sWave * 0.8 + arch * 0.2) * aCurve;
+        float flutter = sin(uTime * 3.2 + aSeed + uv.y * 6.2831853) * 0.08 * arch;
+
+        vec3 worldPos = center
+          + axis * (position.y * aLength * uLenScale)
+          + side * (position.x * aWidth * uWidthScale + bow + flutter);
+
+        float nearFade = smoothstep(8.0, 20.0, camDist);
+        float farFade = 1.0 - smoothstep(78.0, 122.0, camDist);
+
+        vFade = uOpacity * angleFade * nearFade * farFade;
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      varying vec2 vUv;
+      varying float vFade;
+      varying vec3 vTint;
+      void main() {
+        if (vFade <= 0.004) discard;
+        vec4 tex = texture2D(uMap, vUv);
+        float a = min(tex.a * vFade, 0.20);
+        if (a <= 0.004) discard;
+        gl_FragColor = vec4(vTint * tex.rgb, a);
       }
     `,
   });
@@ -240,6 +478,7 @@ interface BillboardPool {
   sizeStart: Float32Array;
   sizeEnd: Float32Array;
   alpha: Float32Array;
+  baseAlpha: Float32Array;
   life: Float32Array;
   maxLife: Float32Array;
   drag: Float32Array;
@@ -249,7 +488,14 @@ interface BillboardPool {
   points: THREE.Points;
 }
 
-function createBillboardPool(max: number, tex: THREE.Texture, additive: boolean): BillboardPool {
+function createBillboardPool(
+  max: number,
+  tex: THREE.Texture,
+  additive: boolean,
+  maxAlpha: number,
+  maxPointSize: number,
+  nearFadeEnd: number,
+): BillboardPool {
   const pos = new Float32Array(max * 3);
   const vel = new Float32Array(max * 3);
   const col = new Float32Array(max * 3);
@@ -257,6 +503,7 @@ function createBillboardPool(max: number, tex: THREE.Texture, additive: boolean)
   const sizeStart = new Float32Array(max);
   const sizeEnd = new Float32Array(max);
   const alpha = new Float32Array(max);
+  const baseAlpha = new Float32Array(max);
   const life = new Float32Array(max);
   const maxLife = new Float32Array(max);
   const drag = new Float32Array(max);
@@ -268,7 +515,7 @@ function createBillboardPool(max: number, tex: THREE.Texture, additive: boolean)
   geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
   geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
 
-  const mat = createPointParticleMaterial(tex, additive);
+  const mat = createPointParticleMaterial(tex, additive, maxAlpha, maxPointSize, nearFadeEnd);
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   points.renderOrder = additive ? 6 : 5;
@@ -283,6 +530,7 @@ function createBillboardPool(max: number, tex: THREE.Texture, additive: boolean)
     sizeStart,
     sizeEnd,
     alpha,
+    baseAlpha,
     life,
     maxLife,
     drag,
@@ -309,6 +557,7 @@ function spawnBillboard(
   dur: number,
   dragVal: number,
   gravVal: number,
+  peakAlpha: number,
 ): void {
   const i = pool.cursor;
   pool.cursor = (pool.cursor + 1) % pool.max;
@@ -319,13 +568,14 @@ function spawnBillboard(
   pool.vel[i3] = vx;
   pool.vel[i3 + 1] = vy;
   pool.vel[i3 + 2] = vz;
-  pool.col[i3] = r;
-  pool.col[i3 + 1] = g;
-  pool.col[i3 + 2] = b;
+  pool.col[i3] = Math.min(0.95, Math.max(0.0, r));
+  pool.col[i3 + 1] = Math.min(0.95, Math.max(0.0, g));
+  pool.col[i3 + 2] = Math.min(0.95, Math.max(0.0, b));
   pool.sizeStart[i] = s0;
   pool.sizeEnd[i] = s1;
   pool.size[i] = s0;
-  pool.alpha[i] = 1.0;
+  pool.baseAlpha[i] = Math.min(0.65, peakAlpha);
+  pool.alpha[i] = pool.baseAlpha[i] * 0.4;
   pool.life[i] = 0.0;
   pool.maxLife[i] = dur;
   pool.drag[i] = dragVal;
@@ -359,8 +609,10 @@ function updateBillboardPool(pool: BillboardPool, dt: number): void {
     pool.pos[i3 + 2] += pool.vel[i3 + 2] * dt;
 
     pool.size[i] = pool.sizeStart[i] + (pool.sizeEnd[i] - pool.sizeStart[i]) * t;
-    // Smooth fade-out curve (snappy pop-in)
-    pool.alpha[i] = (1.0 - t) * (1.0 - t * 0.65) * Math.min(1.0, t * 14.0 + 0.35);
+    // Crisp pop-in + silky exponential fade-out
+    const fadeIn = Math.min(1.0, t * 14.0 + 0.35);
+    const fadeOut = (1.0 - t) * (1.0 - t * 0.55);
+    pool.alpha[i] = pool.baseAlpha[i] * fadeIn * fadeOut;
   }
 
   if (dirty) {
@@ -380,7 +632,7 @@ function resetBillboardPool(pool: BillboardPool): void {
 }
 
 // ---------------------------------------------------------------------------
-// Instanced 3D Particle Pool (petals & crash debris)
+// Instanced 3D Particle Pool (painted silk petals & crash debris)
 // ---------------------------------------------------------------------------
 
 interface InstancedState {
@@ -395,6 +647,10 @@ interface InstancedState {
   maxLife: Float32Array;
   drag: Float32Array;
   gravity: Float32Array;
+  flutterPhase: Float32Array;
+  flutterAmp: Float32Array;
+  swirl: Float32Array;
+  originXZ: Float32Array;
   mesh: THREE.InstancedMesh;
 }
 
@@ -407,7 +663,6 @@ function createInstancedState(
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-  // Initialize instanceColor buffer & hide all instances at scale 0
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   const initCol = new THREE.Color('#ffffff');
   for (let i = 0; i < max; i++) {
@@ -429,6 +684,10 @@ function createInstancedState(
     maxLife: new Float32Array(max),
     drag: new Float32Array(max),
     gravity: new Float32Array(max),
+    flutterPhase: new Float32Array(max),
+    flutterAmp: new Float32Array(max),
+    swirl: new Float32Array(max),
+    originXZ: new Float32Array(max * 2),
     mesh,
   };
 }
@@ -444,22 +703,24 @@ export function createFxSystem(): FxSystem {
   const glowTex = makeGlowTexture();
   const puffTex = makePuffTexture();
   const pollenTex = makePollenTexture();
+  const streakTex = makeStreakTexture();
 
-  // ---- 1. Glow Sparks & Puff Billboard Pools ----
-  const glowPool = createBillboardPool(GLOW_MAX, glowTex, true);
-  const puffPool = createBillboardPool(PUFF_MAX, puffTex, false);
+  // ---- 1. Soft Bokeh Sparks & Mist Puff Billboard Pools ----
+  // Strictly bloom-safe: additive glow max alpha 0.62, max size 52px; normal puffs max alpha 0.65
+  const glowPool = createBillboardPool(GLOW_MAX, glowTex, true, 0.62, 52.0, 7.5);
+  const puffPool = createBillboardPool(PUFF_MAX, puffTex, false, 0.65, 108.0, 6.0);
   group.add(glowPool.points);
   group.add(puffPool.points);
 
-  // ---- 2. Radiating Light Petals / Diamonds (InstancedMesh) ----
-  const petalGeo = new THREE.OctahedronGeometry(0.18, 0);
-  petalGeo.scale(0.55, 1.55, 0.24);
+  // ---- 2. Painted Silk Petals & Leaves (NormalBlending InstancedMesh) ----
+  const petalGeo = makeSilkPetalGeometry();
   const petalMat = new THREE.MeshBasicMaterial({
     color: '#ffffff',
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.9,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
   });
   const petals = createInstancedState(PETAL_MAX, petalGeo, petalMat);
   petals.mesh.renderOrder = 6;
@@ -476,7 +737,7 @@ export function createFxSystem(): FxSystem {
   debris.mesh.castShadow = true;
   group.add(debris.mesh);
 
-  // ---- 4. Expanding Shockwave Rings Pool ----
+  // ---- 4. Expanding Crisp Rim Ripple Rings Pool (NormalBlending) ----
   const ringGeo = new THREE.PlaneGeometry(2, 2);
   interface RingItem {
     mesh: THREE.Mesh;
@@ -485,6 +746,7 @@ export function createFxSystem(): FxSystem {
     maxLife: number;
     startScale: number;
     endScale: number;
+    maxOpacity: number;
     riseSpeed: number;
   }
   const rings: RingItem[] = [];
@@ -502,19 +764,22 @@ export function createFxSystem(): FxSystem {
       maxLife: 0,
       startScale: 1,
       endScale: 8,
+      maxOpacity: 0.5,
       riseSpeed: 0,
     });
   }
   let ringCursor = 0;
 
-  // ---- 5. Barrel Roll Wind-Cones Pool ----
-  const coneGeo = new THREE.CylinderGeometry(1.55, 0.72, 2.4, 24, 1, true);
-  coneGeo.rotateX(Math.PI / 2); // axis aligned with Z
+  // ---- 5. Barrel Roll Tapered Vortex Cones Pool (NormalBlending) ----
+  const coneGeo = new THREE.CylinderGeometry(0.95, 1.85, 2.8, 32, 1, true);
+  coneGeo.rotateX(Math.PI / 2); // narrow rim at +Z (aligned forward), flaring open aft
   interface ConeItem {
     mesh: THREE.Mesh;
     mat: THREE.ShaderMaterial;
     life: number;
     maxLife: number;
+    aftDir: THREE.Vector3;
+    maxOpacity: number;
   }
   const cones: ConeItem[] = [];
   for (let i = 0; i < CONE_MAX; i++) {
@@ -522,13 +787,20 @@ export function createFxSystem(): FxSystem {
     const mesh = new THREE.Mesh(coneGeo, mat);
     mesh.visible = false;
     mesh.frustumCulled = false;
-    mesh.renderOrder = 6;
+    mesh.renderOrder = 5;
     group.add(mesh);
-    cones.push({ mesh, mat, life: 0, maxLife: 0 });
+    cones.push({
+      mesh,
+      mat,
+      life: 0,
+      maxLife: 0,
+      aftDir: new THREE.Vector3(0, 0, 1),
+      maxOpacity: 0.36,
+    });
   }
   let coneCursor = 0;
 
-  // ---- 6. Ambient Sunlit Pollen / Air-Current Motes ----
+  // ---- 6. Ambient Sunlit Pollen Motes (subtle, soft, warm backlit) ----
   const pollenPos = new Float32Array(POLLEN_COUNT * 3);
   const pollenCol = new Float32Array(POLLEN_COUNT * 3);
   const pollenSize = new Float32Array(POLLEN_COUNT);
@@ -542,18 +814,18 @@ export function createFxSystem(): FxSystem {
     pollenPos[i * 3 + 1] = (Math.random() - 0.5) * POLLEN_HALF_Y * 2;
     pollenPos[i * 3 + 2] = (Math.random() - 0.5) * POLLEN_HALF_Z * 2;
     const warmPick = Math.random();
-    if (warmPick < 0.6) {
-      tmpCol.set('#fff6d6');
+    if (warmPick < 0.62) {
+      tmpCol.set('#f5e6bd');
     } else if (warmPick < 0.88) {
-      tmpCol.set('#ffd582');
+      tmpCol.set('#e8c273');
     } else {
-      tmpCol.set('#d5f4ef');
+      tmpCol.set('#d2e6de');
     }
     pollenCol[i * 3] = tmpCol.r;
     pollenCol[i * 3 + 1] = tmpCol.g;
     pollenCol[i * 3 + 2] = tmpCol.b;
-    pollenSize[i] = 0.24 + Math.random() * 0.42;
-    pollenBaseAlpha[i] = 0.25 + Math.random() * 0.45;
+    pollenSize[i] = 0.14 + Math.random() * 0.16;
+    pollenBaseAlpha[i] = 0.16 + Math.random() * 0.2;
     pollenAlpha[i] = pollenBaseAlpha[i];
     pollenPhase[i] = Math.random() * Math.PI * 2;
   }
@@ -563,36 +835,64 @@ export function createFxSystem(): FxSystem {
   pollenGeo.setAttribute('aColor', new THREE.BufferAttribute(pollenCol, 3));
   pollenGeo.setAttribute('aSize', new THREE.BufferAttribute(pollenSize, 1));
   pollenGeo.setAttribute('aAlpha', new THREE.BufferAttribute(pollenAlpha, 1));
-  const pollenMat = createPointParticleMaterial(pollenTex, true);
+  const pollenMat = createPointParticleMaterial(pollenTex, true, 0.38, 16.0, 12.0);
   const pollenPoints = new THREE.Points(pollenGeo, pollenMat);
   pollenPoints.frustumCulled = false;
   pollenPoints.renderOrder = 3;
   group.add(pollenPoints);
 
-  // ---- 7. High-Speed Wind-Shear Streaks (InstancedMesh) ----
-  const streakGeo = new THREE.BoxGeometry(0.055, 0.055, 1.0);
-  const streakMat = new THREE.MeshBasicMaterial({
-    color: '#fff4d8',
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  // ---- 7. Tapered Curved Air-Stream Ribbons (Instanced axial-billboard planes) ----
+  const streakGeo = new THREE.PlaneGeometry(1, 1, 1, 12);
+  const streakSeeds = new Float32Array(STREAK_COUNT);
+  const streakWidths = new Float32Array(STREAK_COUNT);
+  const streakLengths = new Float32Array(STREAK_COUNT);
+  const streakCurves = new Float32Array(STREAK_COUNT);
+  const streakTints = new Float32Array(STREAK_COUNT * 3);
+  const streakOffsets = new Float32Array(STREAK_COUNT * 3);
+
+  function randomizeStreakXY(index: number): void {
+    let a = Math.random() * Math.PI * 2;
+    // Deflect the narrow bottom-center slice outward so ribbons never shoot straight up into the ring gate
+    if (Math.sin(a) < -0.7 && Math.abs(Math.cos(a)) < 0.4) {
+      const side = Math.cos(a) < 0 ? -1 : 1;
+      a = Math.PI * 1.5 + side * (0.46 + Math.random() * 0.42);
+    }
+    const t = Math.pow(Math.random(), 0.72); // slightly favors mid-outer frame
+    const rx = STREAK_RAD_X_MIN + t * STREAK_RAD_SPAN;
+    const ry = STREAK_RAD_Y_MIN + t * (STREAK_RAD_SPAN * 0.68);
+    streakOffsets[index * 3] = Math.cos(a) * rx;
+    streakOffsets[index * 3 + 1] = Math.sin(a) * ry;
+  }
+
+  for (let i = 0; i < STREAK_COUNT; i++) {
+    randomizeStreakXY(i);
+    streakOffsets[i * 3 + 2] = STREAK_LEAD_Z + Math.random() * STREAK_SPAN_Z;
+    streakSeeds[i] = Math.random() * Math.PI * 2;
+    streakWidths[i] = (0.24 + Math.random() * 0.24) * 0.38;
+    streakLengths[i] = 7.5 + Math.random() * 9.5;
+    streakCurves[i] = (Math.random() < 0.5 ? -1 : 1) * (0.42 + Math.random() * 0.48);
+    const coolPick = Math.random();
+    if (coolPick < 0.65) {
+      tmpCol.set('#efe1c4'); // soft warm cream-ivory
+    } else {
+      tmpCol.set('#cde0dc'); // delicate airy sky-mist
+    }
+    streakTints[i * 3] = tmpCol.r;
+    streakTints[i * 3 + 1] = tmpCol.g;
+    streakTints[i * 3 + 2] = tmpCol.b;
+  }
+
+  streakGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(streakSeeds, 1));
+  streakGeo.setAttribute('aWidth', new THREE.InstancedBufferAttribute(streakWidths, 1));
+  streakGeo.setAttribute('aLength', new THREE.InstancedBufferAttribute(streakLengths, 1));
+  streakGeo.setAttribute('aCurve', new THREE.InstancedBufferAttribute(streakCurves, 1));
+  streakGeo.setAttribute('aTint', new THREE.InstancedBufferAttribute(streakTints, 3));
+
+  const streakMat = createStreakRibbonMaterial(streakTex);
   const streakMesh = new THREE.InstancedMesh(streakGeo, streakMat, STREAK_COUNT);
   streakMesh.frustumCulled = false;
   streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  streakMesh.renderOrder = 5;
-
-  const streakOffsets = new Float32Array(STREAK_COUNT * 3); // x, y, z relative to player
-  const streakLengths = new Float32Array(STREAK_COUNT);
-  for (let i = 0; i < STREAK_COUNT; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const rad = 5.5 + Math.random() * 34.0;
-    streakOffsets[i * 3] = Math.cos(angle) * rad;
-    streakOffsets[i * 3 + 1] = Math.sin(angle) * rad * 0.72;
-    streakOffsets[i * 3 + 2] = -Math.random() * STREAK_SPAN_Z + 18;
-    streakLengths[i] = 4.2 + Math.random() * 6.5;
-  }
+  streakMesh.renderOrder = 4;
   group.add(streakMesh);
 
   // Pre-allocated scratch math objects (ZERO per-frame allocations)
@@ -606,12 +906,21 @@ export function createFxSystem(): FxSystem {
   const scratchOrthoB = new THREE.Vector3();
   const scratchColor = new THREE.Color();
   const scratchColorB = new THREE.Color();
-  const warmWhiteColor = new THREE.Color('#fff9e8');
+  const warmIvoryColor = new THREE.Color('#f2e6c9');
+  const silkCoralColor = new THREE.Color('#df8b5b');
+  const emeraldLeafColor = new THREE.Color('#64b59c');
+  const sageLeafColor = new THREE.Color('#9cd1b4');
+  const goldLeafColor = new THREE.Color('#e5c368');
   const woodColor = new THREE.Color('#7a4526');
-  const brassColor = new THREE.Color('#d2a84a');
+  const brassColor = new THREE.Color('#c99d44');
   const zAxis = new THREE.Vector3(0, 0, 1);
   const yAxis = new THREE.Vector3(0, 1, 0);
   const xAxis = new THREE.Vector3(1, 0, 0);
+
+  // Smoothed flight axis tracking for tapered ribbons
+  const prevPlayerPos = new THREE.Vector3();
+  const streakAxis = new THREE.Vector3(0, 0, -1);
+  let hasPrevPos = false;
 
   function spawnPetal(
     x: number,
@@ -626,6 +935,10 @@ export function createFxSystem(): FxSystem {
     dur: number,
     dragVal: number,
     gravVal: number,
+    flutterAmp = 2.6,
+    swirl = 0,
+    originX = 0,
+    originZ = 0,
   ): void {
     const i = petals.cursor;
     petals.cursor = (petals.cursor + 1) % petals.max;
@@ -639,9 +952,9 @@ export function createFxSystem(): FxSystem {
     petals.rot[i3] = Math.random() * Math.PI * 2;
     petals.rot[i3 + 1] = Math.random() * Math.PI * 2;
     petals.rot[i3 + 2] = Math.random() * Math.PI * 2;
-    petals.angVel[i3] = (Math.random() - 0.5) * 14;
-    petals.angVel[i3 + 1] = (Math.random() - 0.5) * 14;
-    petals.angVel[i3 + 2] = (Math.random() - 0.5) * 14;
+    petals.angVel[i3] = (Math.random() - 0.5) * 11;
+    petals.angVel[i3 + 1] = (Math.random() - 0.5) * 13;
+    petals.angVel[i3 + 2] = (Math.random() - 0.5) * 10;
     petals.scaleBase[i3] = sx;
     petals.scaleBase[i3 + 1] = sy;
     petals.scaleBase[i3 + 2] = sx;
@@ -649,6 +962,11 @@ export function createFxSystem(): FxSystem {
     petals.maxLife[i] = dur;
     petals.drag[i] = dragVal;
     petals.gravity[i] = gravVal;
+    petals.flutterPhase[i] = Math.random() * Math.PI * 2;
+    petals.flutterAmp[i] = flutterAmp;
+    petals.swirl[i] = swirl;
+    petals.originXZ[i * 2] = originX;
+    petals.originXZ[i * 2 + 1] = originZ;
     petals.mesh.setColorAt(i, hexColor);
     if (petals.mesh.instanceColor) petals.mesh.instanceColor.needsUpdate = true;
   }
@@ -688,6 +1006,9 @@ export function createFxSystem(): FxSystem {
     debris.maxLife[i] = dur;
     debris.drag[i] = 0.55;
     debris.gravity[i] = 16.5;
+    debris.flutterPhase[i] = 0;
+    debris.flutterAmp[i] = 0;
+    debris.swirl[i] = 0;
     debris.mesh.setColorAt(i, hexColor);
     if (debris.mesh.instanceColor) debris.mesh.instanceColor.needsUpdate = true;
   }
@@ -700,25 +1021,34 @@ export function createFxSystem(): FxSystem {
     s1: number,
     dur: number,
     thickness: number,
+    maxOpacity: number,
     riseSpeed = 0,
   ): void {
     const r = rings[ringCursor];
     ringCursor = (ringCursor + 1) % RING_MAX;
+    const clampedMax = Math.min(0.55, maxOpacity);
     r.mesh.position.copy(pos);
     r.mesh.quaternion.copy(quat);
     r.mesh.scale.set(s0, s0, 1);
     r.mesh.visible = true;
     r.mat.uniforms.uColor.value.set(colorHex);
-    r.mat.uniforms.uOpacity.value = 0.92;
+    r.mat.uniforms.uOpacity.value = clampedMax;
     r.mat.uniforms.uThickness.value = thickness;
+    r.mat.uniforms.uSeed.value = Math.random() * Math.PI * 2;
     r.life = 0;
     r.maxLife = dur;
     r.startScale = s0;
     r.endScale = s1;
+    r.maxOpacity = clampedMax;
     r.riseSpeed = riseSpeed;
   }
 
-  function updateInstanced(state: InstancedState, dt: number, shrinkOut: boolean): void {
+  function updateInstanced(
+    state: InstancedState,
+    dt: number,
+    elapsed: number,
+    isPetal: boolean,
+  ): void {
     let dirty = false;
     for (let i = 0; i < state.max; i++) {
       const ml = state.maxLife[i];
@@ -739,15 +1069,45 @@ export function createFxSystem(): FxSystem {
       state.vel[i3 + 1] = state.vel[i3 + 1] * damp - state.gravity[i] * dt;
       state.vel[i3 + 2] *= damp;
 
-      state.pos[i3] += state.vel[i3] * dt;
-      state.pos[i3 + 1] += state.vel[i3 + 1] * dt;
-      state.pos[i3 + 2] += state.vel[i3 + 2] * dt;
+      if (isPetal) {
+        const ph = state.flutterPhase[i];
+        const amp = state.flutterAmp[i];
+        const swayX = Math.sin(elapsed * 5.2 + ph) * amp * dt;
+        const swayZ = Math.cos(elapsed * 4.4 + ph * 1.3) * amp * 0.75 * dt;
+        state.pos[i3] += state.vel[i3] * dt + swayX;
+        state.pos[i3 + 1] += state.vel[i3 + 1] * dt;
+        state.pos[i3 + 2] += state.vel[i3 + 2] * dt + swayZ;
+
+        const swirlRate = state.swirl[i];
+        if (swirlRate !== 0) {
+          const i2 = i * 2;
+          const ox = state.originXZ[i2];
+          const oz = state.originXZ[i2 + 1];
+          const rx = state.pos[i3] - ox;
+          const rz = state.pos[i3 + 2] - oz;
+          const ang = swirlRate * dt;
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          state.pos[i3] = ox + rx * ca - rz * sa;
+          state.pos[i3 + 2] = oz + rx * sa + rz * ca;
+        }
+      } else {
+        state.pos[i3] += state.vel[i3] * dt;
+        state.pos[i3 + 1] += state.vel[i3 + 1] * dt;
+        state.pos[i3 + 2] += state.vel[i3 + 2] * dt;
+      }
 
       state.rot[i3] += state.angVel[i3] * dt;
       state.rot[i3 + 1] += state.angVel[i3 + 1] * dt;
       state.rot[i3 + 2] += state.angVel[i3 + 2] * dt;
 
-      const sFactor = shrinkOut ? Math.max(0.01, 1.0 - t * t) : 1.0 - t * 0.25;
+      // Graceful late taper for petals; subtle chip shrinkage for debris
+      const sFactor = isPetal
+        ? t < 0.62
+          ? Math.min(1.0, t * 7.0 + 0.55)
+          : Math.max(0.01, (1.0 - t) / 0.38)
+        : 1.0 - t * 0.25;
+
       scratchPos.set(state.pos[i3], state.pos[i3 + 1], state.pos[i3 + 2]);
       scratchEuler.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
       scratchQuat.setFromEuler(scratchEuler);
@@ -775,78 +1135,96 @@ export function createFxSystem(): FxSystem {
   // Public Burst Emitters
   // ---------------------------------------------------------------------------
 
-  function emitRingBurst(pos: THREE.Vector3, colorHex = '#ffd26a'): void {
+  function emitRingBurst(pos: THREE.Vector3, colorHex = '#e8be63'): void {
     scratchColor.set(colorHex);
-    const cr = scratchColor.r;
-    const cg = scratchColor.g;
-    const cb = scratchColor.b;
+    // Keep ring tint rich and bloom-safe
+    const cr = Math.min(0.94, scratchColor.r);
+    const cg = Math.min(0.9, scratchColor.g);
+    const cb = Math.min(0.76, scratchColor.b);
 
-    // Double luminous shockwave rings facing flight corridor (crisp, never washes out glider)
+    // Single crisp golden-brass ripple ring starting at outer rim (r = 10.5 -> 19.0)
+    // Leaves the entire ring center aperture 100% razor-sharp around the glider!
     scratchQuat.identity();
-    spawnRing(pos, scratchQuat, colorHex, 4.2, 16.5, 0.50, 0.11);
-    spawnRing(pos, scratchQuat, '#ffe7a6', 3.4, 12.6, 0.38, 0.14);
+    spawnRing(
+      pos,
+      scratchQuat,
+      colorHex,
+      10.5 / RING_CREST_FACTOR,
+      19.0 / RING_CREST_FACTOR,
+      0.52,
+      0.055,
+      0.5,
+    );
 
-    // Golden brass spark ring (perpendicular to Z)
-    const count = 34;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
-      const spd = 11 + Math.random() * 14;
-      const vx = Math.cos(a) * spd;
-      const vy = Math.sin(a) * spd;
-      const vz = (Math.random() - 0.5) * 7 - 3;
-      const isHot = i % 3 === 0;
+    // Perimeter ring of crisp outward-expanding gold sparks (NO center blob!)
+    const sparkCount = 26;
+    for (let i = 0; i < sparkCount; i++) {
+      const a = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const startR = 11.4 + (Math.random() - 0.5) * 1.1;
+      const spd = 9.5 + Math.random() * 11.0;
+      const isWarmWhite = i % 4 === 0;
       spawnBillboard(
         glowPool,
-        pos.x + Math.cos(a) * 3.4,
-        pos.y + Math.sin(a) * 3.4,
-        pos.z,
-        vx,
-        vy,
-        vz,
-        isHot ? 1.0 : cr,
-        isHot ? 0.97 : cg,
-        isHot ? 0.85 : cb,
-        1.6 + Math.random() * 1.1,
-        0.15,
-        0.55 + Math.random() * 0.35,
-        2.1,
-        1.8,
+        pos.x + ca * startR,
+        pos.y + sa * startR,
+        pos.z + (Math.random() - 0.5) * 0.6,
+        ca * spd,
+        sa * spd,
+        (Math.random() - 0.5) * 5.0 - 2.0,
+        isWarmWhite ? 0.94 : cr,
+        isWarmWhite ? 0.9 : cg,
+        isWarmWhite ? 0.72 : cb,
+        0.46 + Math.random() * 0.3,
+        0.06,
+        0.44 + Math.random() * 0.28,
+        2.3,
+        1.4,
+        isWarmWhite ? 0.56 : 0.5,
       );
     }
 
-    // Radiating sunlit petal flecks
-    scratchColorB.copy(scratchColor).lerp(warmWhiteColor, 0.65);
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + Math.random() * 0.2;
-      const spd = 13 + Math.random() * 11;
+    // Fluttering painted silk petals ejected radially from the brass rim
+    scratchColorB.copy(scratchColor).lerp(warmIvoryColor, 0.55);
+    const petalCount = 18;
+    for (let i = 0; i < petalCount; i++) {
+      const a = (i / petalCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const startR = 10.9 + Math.random() * 1.4;
+      const spd = 6.5 + Math.random() * 7.5;
+      const col = i % 3 === 0 ? scratchColor : i % 3 === 1 ? scratchColorB : silkCoralColor;
       spawnPetal(
-        pos.x + Math.cos(a) * 2.8,
-        pos.y + Math.sin(a) * 2.8,
-        pos.z,
-        Math.cos(a) * spd,
-        Math.sin(a) * spd,
-        (Math.random() - 0.5) * 8,
-        i % 2 === 0 ? scratchColor : scratchColorB,
-        1.05 + Math.random() * 0.5,
-        1.25 + Math.random() * 0.6,
-        0.65 + Math.random() * 0.35,
-        2.2,
-        1.4,
+        pos.x + ca * startR,
+        pos.y + sa * startR,
+        pos.z + (Math.random() - 0.5) * 0.8,
+        ca * spd,
+        sa * spd + 1.2,
+        (Math.random() - 0.5) * 5.5,
+        col,
+        0.9 + Math.random() * 0.45,
+        1.05 + Math.random() * 0.45,
+        0.95 + Math.random() * 0.55,
+        1.75,
+        1.6,
+        3.0,
       );
     }
   }
 
   function emitShardPickup(pos: THREE.Vector3): void {
+    // Delicate warm champagne-gold expanding glint ring (r: 0.7 -> 2.4, crisp 0.32s fade)
     scratchQuat.identity();
-    spawnRing(pos, scratchQuat, '#ffe588', 0.6, 5.2, 0.38, 0.2);
+    spawnRing(pos, scratchQuat, '#ffda78', 0.7, 2.4, 0.32, 0.06, 0.36);
 
-    // Crisp warm starburst sparkle
-    for (let i = 0; i < 20; i++) {
-      const phi = Math.random() * Math.PI * 2;
-      const cosT = Math.random() * 2 - 1;
-      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
-      const spd = 6 + Math.random() * 14;
-      const hot = i < 6;
+    // 8 delicate jewel-like bokeh chime motes
+    for (let i = 0; i < 8; i++) {
+      const phi = (i / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const cosT = (Math.random() - 0.5) * 1.2;
+      const sinT = Math.sqrt(Math.max(0.0, 1.0 - cosT * cosT));
+      const spd = 3.2 + Math.random() * 4.2;
+      const hot = i % 3 === 0;
       spawnBillboard(
         glowPool,
         pos.x,
@@ -855,59 +1233,61 @@ export function createFxSystem(): FxSystem {
         sinT * Math.cos(phi) * spd,
         sinT * Math.sin(phi) * spd,
         cosT * spd,
-        hot ? 1.0 : 1.0,
-        hot ? 0.99 : 0.85,
-        hot ? 0.92 : 0.44,
-        1.35 + Math.random() * 0.95,
-        0.08,
-        0.42 + Math.random() * 0.28,
-        2.8,
-        0.8,
+        0.95,
+        hot ? 0.88 : 0.76,
+        hot ? 0.56 : 0.32,
+        0.24 + Math.random() * 0.14,
+        0.03,
+        0.28 + Math.random() * 0.16,
+        3.2,
+        0.65,
+        hot ? 0.5 : 0.42,
       );
     }
 
-    // Glinting diamond shards
-    scratchColor.set('#ffe27d');
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.3;
-      const spd = 8 + Math.random() * 7;
+    // 5 tiny fluttering golden silk glints
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 3.6 + Math.random() * 2.8;
       spawnPetal(
         pos.x,
         pos.y,
         pos.z,
         Math.cos(a) * spd,
-        Math.sin(a) * spd,
-        (Math.random() - 0.5) * 6,
-        scratchColor,
-        0.85,
-        1.1,
-        0.48 + Math.random() * 0.24,
-        2.6,
+        Math.sin(a) * spd + 0.7,
+        (Math.random() - 0.5) * 3.0,
+        i % 2 === 0 ? goldLeafColor : warmIvoryColor,
+        0.38,
         0.5,
+        0.42 + Math.random() * 0.18,
+        2.8,
+        0.85,
+        1.8,
       );
     }
   }
 
   function emitGrazeSparks(pos: THREE.Vector3, dir: THREE.Vector3): void {
+    // engine.ts passes forward flight velocity -> trail friction sparks cleanly along -dir
     scratchDir.copy(dir);
     if (scratchDir.lengthSq() < 0.001) {
-      scratchDir.set(0, 0.2, 1);
+      scratchDir.set(0, 0, -1);
     }
-    scratchDir.normalize();
+    scratchDir.normalize().negate();
 
-    // Orthonormal basis for spray cone
+    // Orthonormal basis for tight trailing spray cone
     const ref = Math.abs(scratchDir.y) < 0.9 ? yAxis : xAxis;
     scratchOrthoA.crossVectors(scratchDir, ref).normalize();
     scratchOrthoB.crossVectors(scratchDir, scratchOrthoA).normalize();
 
-    for (let i = 0; i < 24; i++) {
-      const spreadA = (Math.random() - 0.5) * 0.72;
-      const spreadB = (Math.random() - 0.5) * 0.72;
-      const spd = 16 + Math.random() * 22;
+    for (let i = 0; i < 22; i++) {
+      const spreadA = (Math.random() - 0.5) * 0.34;
+      const spreadB = (Math.random() - 0.5) * 0.34;
+      const spd = 19 + Math.random() * 19;
       const vx = (scratchDir.x + scratchOrthoA.x * spreadA + scratchOrthoB.x * spreadB) * spd;
       const vy = (scratchDir.y + scratchOrthoA.y * spreadA + scratchOrthoB.y * spreadB) * spd;
       const vz = (scratchDir.z + scratchOrthoA.z * spreadA + scratchOrthoB.z * spreadB) * spd;
-      const white = Math.random() < 0.45;
+      const brightGold = Math.random() < 0.42;
       spawnBillboard(
         glowPool,
         pos.x,
@@ -916,36 +1296,38 @@ export function createFxSystem(): FxSystem {
         vx,
         vy,
         vz,
-        1.0,
-        white ? 0.98 : 0.84,
-        white ? 0.92 : 0.46,
-        0.95 + Math.random() * 0.85,
-        0.08,
-        0.28 + Math.random() * 0.24,
-        1.9,
-        5.5,
+        0.95,
+        brightGold ? 0.88 : 0.72,
+        brightGold ? 0.62 : 0.3,
+        0.26 + Math.random() * 0.24,
+        0.04,
+        0.24 + Math.random() * 0.2,
+        2.1,
+        5.8,
+        brightGold ? 0.6 : 0.52,
       );
     }
 
-    // Air-friction wind wisps
-    for (let i = 0; i < 6; i++) {
-      const spd = 7 + Math.random() * 9;
+    // Sleek trailing warm air-friction wisps
+    for (let i = 0; i < 5; i++) {
+      const spd = 8 + Math.random() * 8;
       spawnBillboard(
         puffPool,
-        pos.x + (Math.random() - 0.5) * 0.8,
-        pos.y + (Math.random() - 0.5) * 0.6,
-        pos.z + (Math.random() - 0.5) * 0.8,
-        scratchDir.x * spd + (Math.random() - 0.5) * 4,
-        scratchDir.y * spd + (Math.random() - 0.5) * 4,
-        scratchDir.z * spd + (Math.random() - 0.5) * 4,
-        1.0,
-        0.96,
+        pos.x + (Math.random() - 0.5) * 0.4,
+        pos.y + (Math.random() - 0.5) * 0.3,
+        pos.z + (Math.random() - 0.5) * 0.4,
+        scratchDir.x * spd + (Math.random() - 0.5) * 2.2,
+        scratchDir.y * spd + (Math.random() - 0.5) * 2.2,
+        scratchDir.z * spd + (Math.random() - 0.5) * 2.2,
+        0.92,
         0.88,
-        0.9,
-        2.6,
-        0.42 + Math.random() * 0.22,
-        1.8,
-        -1.0,
+        0.79,
+        0.55,
+        1.75,
+        0.34 + Math.random() * 0.16,
+        2.1,
+        -0.5,
+        0.28,
       );
     }
   }
@@ -958,28 +1340,33 @@ export function createFxSystem(): FxSystem {
     scratchDir.normalize();
     scratchQuat.setFromUnitVectors(zAxis, scratchDir);
 
-    // Expanding luminous shockwave ring
-    spawnRing(pos, scratchQuat, '#fff6de', 1.8, 10.5, 0.44, 0.16);
+    // Position sleek tapered vortex ring cleanly behind the wings
+    scratchPos.copy(pos).addScaledVector(scratchDir, -1.6);
 
-    // 3D tapered wind-cone ring wrapping around the craft
     const cone = cones[coneCursor];
     coneCursor = (coneCursor + 1) % CONE_MAX;
-    cone.mesh.position.copy(pos);
+    cone.mesh.position.copy(scratchPos);
     cone.mesh.quaternion.copy(scratchQuat);
-    cone.mesh.scale.set(0.85, 0.85, 0.9);
+    cone.mesh.scale.set(0.95, 0.95, 0.85);
     cone.mesh.visible = true;
-    cone.mat.uniforms.uColor.value.set('#fff5dc');
-    cone.mat.uniforms.uOpacity.value = 0.68;
+    cone.aftDir.copy(scratchDir).negate();
+    cone.maxOpacity = 0.36;
+    cone.mat.uniforms.uColor.value.set('#f4e8cd');
+    cone.mat.uniforms.uOpacity.value = cone.maxOpacity;
+    cone.mat.uniforms.uScroll.value = Math.random() * Math.PI * 2;
     cone.life = 0;
-    cone.maxLife = 0.36;
+    cone.maxLife = 0.38;
 
-    // Swirl sparks around barrel-roll circumference
+    // Subtle delicate ivory-gold wind ripple ring trailing behind wings
+    spawnRing(scratchPos, scratchQuat, '#f0e2c2', 2.6, 8.8, 0.4, 0.048, 0.28);
+
+    // Fine trailing vortex motes on the outer wingtip wake radius
     const ref = Math.abs(scratchDir.y) < 0.9 ? yAxis : xAxis;
     scratchOrthoA.crossVectors(scratchDir, ref).normalize();
     scratchOrthoB.crossVectors(scratchDir, scratchOrthoA).normalize();
 
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       const rx = scratchOrthoA.x * ca + scratchOrthoB.x * sa;
@@ -987,91 +1374,121 @@ export function createFxSystem(): FxSystem {
       const rz = scratchOrthoA.z * ca + scratchOrthoB.z * sa;
       spawnBillboard(
         glowPool,
-        pos.x + rx * 2.4,
-        pos.y + ry * 2.4,
-        pos.z + rz * 2.4,
-        rx * 7.5 - scratchDir.x * 5,
-        ry * 7.5 - scratchDir.y * 5,
-        rz * 7.5 - scratchDir.z * 5,
-        1.0,
-        0.95,
-        0.82,
-        1.05,
-        0.12,
-        0.38,
-        2.5,
+        scratchPos.x + rx * 3.1,
+        scratchPos.y + ry * 3.1,
+        scratchPos.z + rz * 3.1,
+        rx * 5.2 - scratchDir.x * 7.5,
+        ry * 5.2 - scratchDir.y * 7.5,
+        rz * 5.2 - scratchDir.z * 7.5,
+        0.92,
+        0.88,
+        0.74,
+        0.3 + Math.random() * 0.14,
+        0.05,
+        0.34,
+        2.6,
         0.0,
+        0.4,
       );
     }
   }
 
   function emitThermalBurst(pos: THREE.Vector3): void {
-    // Rising horizontal updraft rings
+    // Rising delicate emerald & warm gold updraft rings
     scratchQuat.setFromAxisAngle(xAxis, -Math.PI / 2);
-    spawnRing(pos, scratchQuat, '#9ff2e8', 2.2, 11.5, 0.72, 0.16, 12.0);
-    scratchPos.set(pos.x, pos.y - 1.5, pos.z);
-    spawnRing(scratchPos, scratchQuat, '#ffe59c', 1.6, 8.8, 0.62, 0.22, 15.0);
+    spawnRing(pos, scratchQuat, '#7cd4c8', 3.4, 11.2, 0.72, 0.055, 0.36, 11.0);
+    scratchPos.set(pos.x, pos.y - 1.6, pos.z);
+    spawnRing(scratchPos, scratchQuat, '#ebd082', 2.4, 8.6, 0.62, 0.06, 0.3, 14.0);
 
-    for (let i = 0; i < 20; i++) {
+    // Rising swirling emerald-gold silk leaf petals
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
+      const r = 2.0 + Math.random() * 3.8;
+      const col = i % 3 === 0 ? emeraldLeafColor : i % 3 === 1 ? sageLeafColor : goldLeafColor;
+      spawnPetal(
+        pos.x + Math.cos(a) * r,
+        pos.y - 1.8 + Math.random() * 2.4,
+        pos.z + Math.sin(a) * r,
+        Math.cos(a) * 1.4,
+        8.5 + Math.random() * 6.5,
+        Math.sin(a) * 1.4,
+        col,
+        0.85 + Math.random() * 0.35,
+        1.1 + Math.random() * 0.4,
+        1.15 + Math.random() * 0.5,
+        0.85,
+        -2.8,
+        2.8,
+        (i % 2 === 0 ? 1 : -1) * (2.4 + Math.random() * 1.4),
+        pos.x,
+        pos.z,
+      );
+    }
+
+    // Soft rising mist puffs
+    for (let i = 0; i < 10; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 1.0 + Math.random() * 4.5;
+      const r = 1.2 + Math.random() * 3.6;
+      spawnBillboard(
+        puffPool,
+        pos.x + Math.cos(a) * r,
+        pos.y - 1.2,
+        pos.z + Math.sin(a) * r,
+        Math.cos(a) * 1.6,
+        6.0 + Math.random() * 4.2,
+        Math.sin(a) * 1.6,
+        0.88,
+        0.94,
+        0.91,
+        1.5,
+        3.9,
+        0.86 + Math.random() * 0.34,
+        0.95,
+        -1.3,
+        0.28,
+      );
+    }
+
+    // Delicate rising emerald-gold shimmer motes
+    for (let i = 0; i < 10; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 1.6 + Math.random() * 4.2;
       const warm = i % 2 === 0;
       spawnBillboard(
         glowPool,
         pos.x + Math.cos(a) * r,
-        pos.y - 2 + Math.random() * 3,
+        pos.y - 1.5 + Math.random() * 2.5,
         pos.z + Math.sin(a) * r,
-        Math.cos(a) * 2.4,
-        11 + Math.random() * 9,
-        Math.sin(a) * 2.4,
-        warm ? 1.0 : 0.62,
-        warm ? 0.92 : 0.96,
-        warm ? 0.65 : 0.92,
-        1.1 + Math.random() * 0.7,
-        0.15,
-        0.68 + Math.random() * 0.4,
+        Math.cos(a) * 1.9,
+        10.0 + Math.random() * 7.5,
+        Math.sin(a) * 1.9,
+        warm ? 0.92 : 0.56,
+        warm ? 0.86 : 0.88,
+        warm ? 0.56 : 0.8,
+        0.3 + Math.random() * 0.2,
+        0.06,
+        0.66 + Math.random() * 0.36,
         1.1,
-        -2.5,
-      );
-    }
-
-    for (let i = 0; i < 10; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * 3.8;
-      spawnBillboard(
-        puffPool,
-        pos.x + Math.cos(a) * r,
-        pos.y - 1.0,
-        pos.z + Math.sin(a) * r,
-        Math.cos(a) * 1.8,
-        6.5 + Math.random() * 4.5,
-        Math.sin(a) * 1.8,
-        0.92,
-        0.98,
-        0.96,
-        1.8,
-        4.4,
-        0.82 + Math.random() * 0.35,
-        0.9,
-        -1.2,
+        -2.2,
+        0.42,
       );
     }
   }
 
   function emitCrashExplosion(pos: THREE.Vector3, hullHex: string): void {
-    // Huge warm blast rings
+    // Crisp golden-amber blast ripples (bloom-safe NormalBlending)
     scratchQuat.identity();
-    spawnRing(pos, scratchQuat, '#ffd166', 2.0, 22.0, 0.72, 0.22);
+    spawnRing(pos, scratchQuat, '#e0a94c', 3.0, 20.0, 0.72, 0.08, 0.52);
     scratchQuat.setFromAxisAngle(xAxis, -Math.PI / 2);
-    spawnRing(pos, scratchQuat, '#fff2cf', 1.8, 19.5, 0.62, 0.18);
+    spawnRing(pos, scratchQuat, '#edd8ad', 3.5, 18.0, 0.62, 0.085, 0.42);
 
-    // Bright warm fire & spark flash
-    for (let i = 0; i < 58; i++) {
+    // Rich ember & spark flash (capped linear RGB & alpha to avoid white-out)
+    for (let i = 0; i < 42; i++) {
       const phi = Math.random() * Math.PI * 2;
       const cosT = Math.random() * 2 - 1;
-      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
-      const spd = 8 + Math.random() * 28;
-      const hot = i < 18;
+      const sinT = Math.sqrt(Math.max(0.0, 1.0 - cosT * cosT));
+      const spd = 8 + Math.random() * 26;
+      const hot = i < 12;
       spawnBillboard(
         glowPool,
         pos.x,
@@ -1080,14 +1497,15 @@ export function createFxSystem(): FxSystem {
         sinT * Math.cos(phi) * spd,
         sinT * Math.sin(phi) * spd + 3,
         cosT * spd,
-        1.0,
-        hot ? 0.96 : 0.62 + Math.random() * 0.22,
-        hot ? 0.80 : 0.22,
-        2.2 + Math.random() * 2.4,
-        0.18,
-        0.65 + Math.random() * 0.55,
-        1.4,
-        6.5,
+        0.95,
+        hot ? 0.84 : 0.54 + Math.random() * 0.2,
+        hot ? 0.54 : 0.18,
+        0.75 + Math.random() * 0.65,
+        0.1,
+        0.62 + Math.random() * 0.52,
+        1.5,
+        6.8,
+        hot ? 0.6 : 0.52,
       );
     }
 
@@ -1095,7 +1513,7 @@ export function createFxSystem(): FxSystem {
     for (let i = 0; i < 34; i++) {
       const phi = Math.random() * Math.PI * 2;
       const cosT = Math.random() * 2 - 1;
-      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const sinT = Math.sqrt(Math.max(0.0, 1.0 - cosT * cosT));
       const spd = 3 + Math.random() * 14;
       const light = Math.random() < 0.5;
       spawnBillboard(
@@ -1106,23 +1524,24 @@ export function createFxSystem(): FxSystem {
         sinT * Math.cos(phi) * spd,
         sinT * Math.sin(phi) * spd + 2.5,
         cosT * spd,
-        light ? 0.96 : 0.72,
-        light ? 0.88 : 0.62,
-        light ? 0.76 : 0.52,
-        2.4 + Math.random() * 1.8,
-        7.8 + Math.random() * 3.8,
+        light ? 0.9 : 0.64,
+        light ? 0.82 : 0.55,
+        light ? 0.7 : 0.46,
+        2.2 + Math.random() * 1.6,
+        6.8 + Math.random() * 3.4,
         1.25 + Math.random() * 0.95,
         1.15,
         -1.6,
+        light ? 0.55 : 0.62,
       );
     }
 
     // Spinning hull enamel shards, wood planks, and brass scraps
     scratchColor.set(hullHex);
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 38; i++) {
       const phi = Math.random() * Math.PI * 2;
       const cosT = Math.random() * 2 - 1;
-      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const sinT = Math.sqrt(Math.max(0.0, 1.0 - cosT * cosT));
       const spd = 9 + Math.random() * 22;
       const kind = i % 3;
       const col = kind === 0 ? scratchColor : kind === 1 ? woodColor : brassColor;
@@ -1162,6 +1581,9 @@ export function createFxSystem(): FxSystem {
       cones[i].maxLife = 0;
       cones[i].mesh.visible = false;
     }
+    hasPrevPos = false;
+    streakAxis.set(0, 0, -1);
+    smoothStreakOpacity = 0;
   }
 
   let smoothStreakOpacity = 0;
@@ -1178,10 +1600,10 @@ export function createFxSystem(): FxSystem {
 
     updateBillboardPool(glowPool, safeDt);
     updateBillboardPool(puffPool, safeDt);
-    updateInstanced(petals, safeDt, true);
-    updateInstanced(debris, safeDt, false);
+    updateInstanced(petals, safeDt, elapsed, true);
+    updateInstanced(debris, safeDt, elapsed, false);
 
-    // Update shockwave rings
+    // Update crisp rim ripple rings
     for (let i = 0; i < RING_MAX; i++) {
       const r = rings[i];
       if (r.maxLife <= 0) continue;
@@ -1196,10 +1618,10 @@ export function createFxSystem(): FxSystem {
       const s = r.startScale + (r.endScale - r.startScale) * eased;
       r.mesh.scale.set(s, s, 1);
       r.mesh.position.y += r.riseSpeed * safeDt;
-      r.mat.uniforms.uOpacity.value = (1 - t) * (1 - t * 0.5) * 0.92;
+      r.mat.uniforms.uOpacity.value = (1 - t) * (1 - t * 0.45) * r.maxOpacity;
     }
 
-    // Update barrel roll wind-cones
+    // Update barrel roll tapered vortex rings (slipping cleanly aft behind wings)
     for (let i = 0; i < CONE_MAX; i++) {
       const c = cones[i];
       if (c.maxLife <= 0) continue;
@@ -1210,28 +1632,29 @@ export function createFxSystem(): FxSystem {
         continue;
       }
       const t = c.life / c.maxLife;
-      const eased = 1 - Math.pow(1 - t, 2.5);
-      const sXY = 0.85 + eased * 3.1;
-      const sZ = 0.9 + eased * 1.45;
+      const eased = 1 - Math.pow(1 - t, 2.4);
+      const sXY = 0.95 + eased * 2.4;
+      const sZ = 0.85 + eased * 1.15;
       c.mesh.scale.set(sXY, sXY, sZ);
-      c.mesh.rotateZ(safeDt * 11.0);
-      c.mat.uniforms.uOpacity.value = (1 - t) * 0.68;
+      c.mesh.position.addScaledVector(c.aftDir, safeDt * 13.0);
+      c.mesh.rotateZ(safeDt * 8.5);
+      c.mat.uniforms.uScroll.value += safeDt * 6.5;
+      c.mat.uniforms.uOpacity.value = (1 - t) * (1 - t * 0.35) * c.maxOpacity;
     }
 
-    // Wrap ambient sunlit pollen motes seamlessly around playerPos
+    // Wrap subtle sunlit pollen motes seamlessly around playerPos
     const spanX = POLLEN_HALF_X * 2;
     const spanY = POLLEN_HALF_Y * 2;
     const spanZ = POLLEN_HALF_Z * 2;
-    const upDrift = inThermal ? 16.0 : 0.85;
+    const upDrift = inThermal ? 13.0 : 0.72;
 
     for (let i = 0; i < POLLEN_COUNT; i++) {
       const i3 = i * 3;
       const ph = pollenPhase[i];
-      let px = pollenPos[i3] + Math.sin(elapsed * 0.9 + ph) * 1.8 * safeDt;
-      let py = pollenPos[i3 + 1] + (upDrift + Math.cos(elapsed * 0.7 + ph) * 0.9) * safeDt;
-      let pz = pollenPos[i3 + 2] + 3.2 * safeDt;
+      let px = pollenPos[i3] + Math.sin(elapsed * 0.8 + ph) * 1.3 * safeDt;
+      let py = pollenPos[i3 + 1] + (upDrift + Math.cos(elapsed * 0.65 + ph) * 0.7) * safeDt;
+      let pz = pollenPos[i3 + 2] + 2.4 * safeDt;
 
-      // Wrap relative to playerPos
       let dx = px - playerPos.x;
       if (dx > POLLEN_HALF_X) px -= spanX * Math.ceil((dx - POLLEN_HALF_X) / spanX);
       else if (dx < -POLLEN_HALF_X) px += spanX * Math.ceil((-dx - POLLEN_HALF_X) / spanX);
@@ -1248,50 +1671,58 @@ export function createFxSystem(): FxSystem {
       pollenPos[i3 + 1] = py;
       pollenPos[i3 + 2] = pz;
 
-      const shimmer = 0.65 + 0.35 * Math.sin(elapsed * 2.8 + ph * 3.0);
-      pollenAlpha[i] = pollenBaseAlpha[i] * shimmer * (inThermal ? 1.35 : 0.9 + speedRatio * 0.35);
+      const shimmer = 0.68 + 0.32 * Math.sin(elapsed * 2.2 + ph * 2.7);
+      const thermalLift = inThermal ? 1.18 : 0.92 + speedRatio * 0.18;
+      pollenAlpha[i] = Math.min(0.38, pollenBaseAlpha[i] * shimmer * thermalLift);
     }
     (pollenGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     (pollenGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
 
-    // Update high-speed wind-shear streaks
+    // Smoothly track flight direction for axial-billboarded wind ribbons
+    if (hasPrevPos && safeDt > 0.0001) {
+      scratchDir.subVectors(playerPos, prevPlayerPos);
+      const distSq = scratchDir.lengthSq();
+      if (distSq > 0.01 && distSq < 900) {
+        scratchDir.normalize();
+        const blend = 1 - Math.exp(-safeDt * 10);
+        streakAxis.lerp(scratchDir, blend).normalize();
+      }
+    }
+    prevPlayerPos.copy(playerPos);
+    hasPrevPos = true;
+
+    // Update tapered curved air-stream ribbons (delicate translucent <= 0.20)
     const targetStreakOpacity = boosting
-      ? 0.48
-      : Math.max(0, (speedRatio - 0.38) * 0.44);
+      ? 0.19
+      : speedRatio > 0.28
+        ? 0.09 + Math.min(1.0, (speedRatio - 0.28) / 0.72) * 0.06
+        : Math.max(0.0, (speedRatio / 0.28) * 0.09);
     smoothStreakOpacity = THREE.MathUtils.lerp(
       smoothStreakOpacity,
       targetStreakOpacity,
-      1 - Math.exp(-safeDt * 8),
+      1 - Math.exp(-safeDt * 7.5),
     );
-    streakMat.opacity = smoothStreakOpacity;
-    streakMesh.visible = smoothStreakOpacity > 0.015;
+    streakMat.uniforms.uOpacity.value = Math.min(0.2, smoothStreakOpacity);
+    streakMat.uniforms.uAxis.value.copy(streakAxis);
+    streakMat.uniforms.uLenScale.value = 0.9 + speedRatio * 0.8 + (boosting ? 0.65 : 0.0);
+    streakMat.uniforms.uWidthScale.value = boosting ? 1.0 : 0.85;
+    streakMat.uniforms.uTime.value = elapsed;
+    streakMesh.visible = smoothStreakOpacity > 0.012;
 
     if (streakMesh.visible) {
-      const flowSpeed = 75 + speedRatio * 105 + (boosting ? 95 : 0);
-      const lenBoost = 1.0 + speedRatio * 1.15 + (boosting ? 1.35 : 0);
-      scratchQuat.identity();
-
+      const flowSpeed = 72 + speedRatio * 100 + (boosting ? 88 : 0);
       for (let i = 0; i < STREAK_COUNT; i++) {
         const i3 = i * 3;
         streakOffsets[i3 + 2] += flowSpeed * safeDt;
-        if (streakOffsets[i3 + 2] > 28) {
+        if (streakOffsets[i3 + 2] > STREAK_TRAIL_Z) {
           streakOffsets[i3 + 2] -= STREAK_SPAN_Z;
-          const a = Math.random() * Math.PI * 2;
-          const rad = 5.5 + Math.random() * 34.0;
-          streakOffsets[i3] = Math.cos(a) * rad;
-          streakOffsets[i3 + 1] = Math.sin(a) * rad * 0.72;
+          randomizeStreakXY(i);
         }
-        scratchPos.set(
+        scratchMat4.makeTranslation(
           playerPos.x + streakOffsets[i3],
           playerPos.y + streakOffsets[i3 + 1],
           playerPos.z + streakOffsets[i3 + 2],
         );
-        scratchScale.set(
-          boosting ? 1.35 : 0.9,
-          boosting ? 1.35 : 0.9,
-          streakLengths[i] * lenBoost,
-        );
-        scratchMat4.compose(scratchPos, scratchQuat, scratchScale);
         streakMesh.setMatrixAt(i, scratchMat4);
       }
       streakMesh.instanceMatrix.needsUpdate = true;
@@ -1302,6 +1733,7 @@ export function createFxSystem(): FxSystem {
     glowTex.dispose();
     puffTex.dispose();
     pollenTex.dispose();
+    streakTex.dispose();
 
     glowPool.geo.dispose();
     glowPool.mat.dispose();

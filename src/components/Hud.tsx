@@ -21,24 +21,6 @@ const CAMERA_LABELS: Record<CameraMode, string> = {
 const COMBO_RADIUS = 22.5;
 const COMBO_CIRCUMFERENCE = 2 * Math.PI * COMBO_RADIUS;
 
-/** Precomputed radial speedlines fanning around the outer perimeter */
-const SPEEDLINES = Array.from({ length: 28 }, (_, i) => {
-  const angle = (i / 28) * Math.PI * 2 + (i % 2 === 0 ? 0.018 : -0.024);
-  const innerDist = i % 3 === 0 ? 320 : i % 2 === 0 ? 355 : 385;
-  const outerDist = 610;
-  const cx = 500;
-  const cy = 300;
-  return {
-    key: i,
-    x1: cx + Math.cos(angle) * innerDist,
-    y1: cy + Math.sin(angle) * innerDist * 0.68,
-    x2: cx + Math.cos(angle) * outerDist,
-    y2: cy + Math.sin(angle) * outerDist * 0.68,
-    width: i % 4 === 0 ? 2.2 : 1.25,
-    alpha: i % 3 === 0 ? 0.56 : 0.34,
-  };
-});
-
 /** Helper to construct a centered upward-facing circular arc path */
 function describeArc(cx: number, cy: number, r: number, halfSpanDeg: number): string {
   const rad = (halfSpanDeg * Math.PI) / 180;
@@ -93,11 +75,6 @@ export function Hud({
     return null;
   }
 
-  const speedLinesVisible = hud.speedRatio > 0.72 || hud.isBoosting;
-  const speedLinesOpacity = speedLinesVisible
-    ? Math.min(1, hud.isBoosting ? 0.88 : ((hud.speedRatio - 0.72) / 0.28) * 0.72)
-    : 0;
-
   const clampedSpeed = Math.max(0, Math.min(1, hud.speedRatio));
   const clampedBoost = Math.max(0, Math.min(1, hud.boost));
   const clampedRoll = Math.max(0, Math.min(1, hud.rollCooldown));
@@ -109,6 +86,7 @@ export function Hud({
   const bankDeg = (-hud.bankAngle * 180) / Math.PI;
   const reticleOffsetX = Math.max(-1, Math.min(1, hud.reticleX)) * 60;
   const reticleOffsetY = Math.max(-1, Math.min(1, hud.reticleY)) * 42;
+  const isCinema = hud.cameraMode === 'cinema';
   const reticlePipColor = hud.isRolling
     ? '#ffaa78'
     : hud.isBoosting
@@ -134,38 +112,7 @@ export function Hud({
       {/* Subtle atmospheric top scrim so ivory/brass score & sector pop over bright sun glare */}
       <div className="hud-top-scrim" aria-hidden="true" />
 
-      {/* Dynamic Speedlines Overlay */}
-      {speedLinesOpacity > 0.01 && (
-        <svg
-          className="hud-speedlines"
-          viewBox="0 0 1000 600"
-          preserveAspectRatio="xMidYMid slice"
-          aria-hidden="true"
-          style={{ opacity: speedLinesOpacity }}
-        >
-          <defs>
-            <radialGradient id="speedlineFade" cx="50%" cy="50%" r="54%">
-              <stop offset="52%" stopColor="#fff8e8" stopOpacity="0" />
-              <stop offset="100%" stopColor="#fff4d6" stopOpacity="1" />
-            </radialGradient>
-          </defs>
-          <g stroke="url(#speedlineFade)" strokeLinecap="round">
-            {SPEEDLINES.map((line) => (
-              <line
-                key={line.key}
-                x1={line.x1}
-                y1={line.y1}
-                x2={line.x2}
-                y2={line.y2}
-                strokeWidth={line.width}
-                strokeOpacity={line.alpha}
-              />
-            ))}
-          </g>
-        </svg>
-      )}
-
-      {/* Golden Boost Edge Vignette */}
+      {/* Ultra-subtle warm golden perimeter vignette during Boost / SUNSURGE */}
       {(hud.isBoosting || hud.sunSurge) && (
         <div
           className={`hud-boost-vignette${hud.sunSurge ? ' is-surge' : ''}`}
@@ -185,50 +132,55 @@ export function Hud({
       {/* Thermal Lift Seafoam Shimmer */}
       {hud.inThermal && <div className="hud-thermal-veil" aria-hidden="true" />}
 
-      {/* Diegetic Brass Flight-Path Reticle (hidden in Cinema Orbit for clean footage) */}
-      {hud.cameraMode !== 'cinema' && (
+      {/* Delicate Diegetic Brass Flight-Path Reticle (faded to 0 in Cinema Orbit) */}
       <div
-        className="hud-reticle"
+        className={`hud-reticle${isCinema ? ' is-cinema' : ''}`}
         aria-hidden="true"
         style={{
           transform: `translate(${reticleOffsetX.toFixed(1)}px, ${reticleOffsetY.toFixed(1)}px) rotate(${bankDeg.toFixed(2)}deg)`,
         }}
       >
         <svg className="hud-reticle-svg" viewBox="0 0 112 44" fill="none">
-          {/* Subtle slate backing stroke for bright cloud legibility */}
-          <g stroke="rgba(20, 38, 54, 0.36)" strokeWidth="3" strokeLinecap="round">
-            <path d="M 10 22 H 39 L 44 26" />
-            <path d="M 102 22 H 73 L 68 26" />
-            <line x1="25" y1="18" x2="25" y2="22" />
-            <line x1="87" y1="18" x2="87" y2="22" />
+          {/* Crisp high-contrast slate backing hairline for sky/sun legibility */}
+          <g stroke="rgba(12, 26, 40, 0.62)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 14 22 H 40 L 44.5 25.5" />
+            <path d="M 98 22 H 72 L 67.5 25.5" />
+            <line x1="27" y1="18.5" x2="27" y2="22" />
+            <line x1="85" y1="18.5" x2="85" y2="22" />
           </g>
-          {/* Crisp burnished brass horizon wings */}
-          <g stroke="#f5d489" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M 10 22 H 39 L 44 26" />
-            <path d="M 102 22 H 73 L 68 26" />
-            <line x1="25" y1="18" x2="25" y2="22" strokeOpacity="0.82" />
-            <line x1="87" y1="18" x2="87" y2="22" strokeOpacity="0.82" />
+          {/* Delicate burnished brass horizon hairlines */}
+          <g stroke="#f7dc96" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 14 22 H 40 L 44.5 25.5" />
+            <path d="M 98 22 H 72 L 67.5 25.5" />
+            <line x1="27" y1="18.5" x2="27" y2="22" strokeOpacity="0.88" />
+            <line x1="85" y1="18.5" x2="85" y2="22" strokeOpacity="0.88" />
           </g>
           {/* Center flight pip */}
           <circle
             cx="56"
             cy="22"
-            r="2.4"
+            r="2"
             fill={reticlePipColor}
-            stroke="rgba(20, 38, 54, 0.45)"
+            stroke="rgba(12, 26, 40, 0.65)"
             strokeWidth="0.9"
           />
           <circle
             cx="56"
             cy="22"
-            r={hud.isBoosting ? 7.5 : 6}
+            r={hud.isBoosting ? 7 : 5.5}
+            stroke="rgba(12, 26, 40, 0.34)"
+            strokeWidth="1.8"
+          />
+          <circle
+            cx="56"
+            cy="22"
+            r={hud.isBoosting ? 7 : 5.5}
             stroke={reticlePipColor}
-            strokeOpacity={hud.isBoosting ? 0.65 : 0.36}
-            strokeWidth="1"
+            strokeOpacity={hud.isBoosting ? 0.78 : 0.5}
+            strokeWidth="0.9"
           />
         </svg>
       </div>
-      )}
 
       {/* Top Row */}
       <header className="hud-top">
@@ -388,22 +340,29 @@ export function Hud({
               <stop offset="62%" stopColor="#f2cf7e" />
               <stop offset="100%" stopColor="#e67c52" />
             </linearGradient>
-            <linearGradient id="avionicsGlow" x1="190" y1="20" x2="190" y2="108" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="rgba(20, 38, 54, 0.34)" />
-              <stop offset="100%" stopColor="rgba(20, 38, 54, 0)" />
-            </linearGradient>
+            <radialGradient id="avionicsGlow" cx="190" cy="82" r="168" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="rgba(10, 24, 38, 0.56)" />
+              <stop offset="56%" stopColor="rgba(12, 30, 46, 0.34)" />
+              <stop offset="100%" stopColor="rgba(12, 30, 46, 0)" />
+            </radialGradient>
           </defs>
 
-          {/* Subtle translucent curved sky-anchor wash for contrast over sunlit water */}
+          {/* Soft atmospheric maritime-ink wash anchoring readouts over bright water */}
           <path
-            d="M 46 84 A 224 224 0 0 1 334 84 L 316 108 L 64 108 Z"
+            d="M 40 86 A 224 224 0 0 1 340 86 L 326 112 L 54 112 Z"
             fill="url(#avionicsGlow)"
           />
 
           {/* Outer Airspeed Arc Track & Fill */}
           <path
             d={SPEED_ARC_PATH}
-            stroke="rgba(251, 246, 236, 0.24)"
+            stroke="rgba(12, 28, 42, 0.38)"
+            strokeWidth="7"
+            strokeLinecap="round"
+          />
+          <path
+            d={SPEED_ARC_PATH}
+            stroke="rgba(251, 246, 236, 0.28)"
             strokeWidth="5"
             strokeLinecap="round"
           />
@@ -420,8 +379,8 @@ export function Hud({
           {/* Inner Boost Energy Arc Track & Fill */}
           <path
             d={BOOST_ARC_PATH}
-            stroke="rgba(20, 38, 54, 0.34)"
-            strokeWidth="3.2"
+            stroke="rgba(12, 28, 42, 0.48)"
+            strokeWidth="3.6"
             strokeLinecap="round"
           />
           <path

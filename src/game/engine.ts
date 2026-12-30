@@ -2,7 +2,65 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
+/** Subtle linear-HDR film color grading pass: warm sunlit highlights, cool Mediterranean indigo shadows, delicate vignette & micro-grain */
+const FILM_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uVignette: { value: 0.22 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uVignette;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 col = max(texel.rgb, vec3(0.0));
+
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+
+      // Gentle cinematic split-tone: crisp cool indigo shadow floor, warm golden sunlight lift
+      vec3 shadowTint = vec3(0.955, 0.985, 1.035);
+      vec3 highTint   = vec3(1.03, 1.01, 0.965);
+      float sMask = 1.0 - smoothstep(0.0, 0.42, luma);
+      float hMask = smoothstep(0.45, 1.35, luma);
+      col *= mix(vec3(1.0), shadowTint, sMask * 0.55);
+      col *= mix(vec3(1.0), highTint, hMask * 0.52);
+
+      // Gentle saturation boost for painterly Studio Ghibli vibrancy
+      col = max(mix(vec3(luma), col, 1.10), vec3(0.0));
+
+      // Subtle atmospheric lens vignette
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * uVignette * 1.65;
+      col *= clamp(vig, 0.72, 1.0);
+
+      // Whisper-subtle analog film grain to eliminate sky banding
+      float grain = (hash12(vUv * 1280.0 + fract(uTime * 1.7) * 57.0) - 0.5) * 0.0045;
+      col = max(col + vec3(grain), vec3(0.0));
+
+      gl_FragColor = vec4(col, texel.a);
+    }
+  `,
+};
 
 import {
   BIOMES,
@@ -123,6 +181,11 @@ export class DriftspireEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private iblRefreshTimer = 0;
+  private pauseNeedsRender = true;
+  private photoFrozen = false;
+  private photoNeedsRender = false;
 
   private readonly textures: TextureSet;
   private readonly environment: EnvironmentSystem;
@@ -148,6 +211,9 @@ export class DriftspireEngine {
   private cameraMode: CameraMode = 'chase';
   private biomeId: BiomeId = 'halcyon';
   private sector = 1;
+  private invertY = false;
+  private bloomEnabled = true;
+  private volume = 0.85;
 
   // Telemetry & scoring
   private score = 0;
@@ -205,8 +271,13 @@ export class DriftspireEngine {
   // Input state
   private readonly keys = new Set<string>();
   private pointerActive = false;
+  private activePointerId: number | null = null;
+  private pointerOriginX = 0;
+  private pointerOriginY = 0;
   private pointerSteerX = 0;
   private pointerSteerY = 0;
+  private stickEl: HTMLDivElement | null = null;
+  private stickKnobEl: HTMLDivElement | null = null;
   private touchBoost = false;
   private pendingRollDir = 0;
   private lastTapLeft = 0;
@@ -230,7 +301,7 @@ export class DriftspireEngine {
   private readonly handleKeyUpBound: (e: KeyboardEvent) => void;
   private readonly handlePointerDownBound: (e: PointerEvent) => void;
   private readonly handlePointerMoveBound: (e: PointerEvent) => void;
-  private readonly handlePointerUpBound: () => void;
+  private readonly handlePointerUpBound: (e: PointerEvent) => void;
   private readonly handleBlurBound: () => void;
   private readonly handleVisibilityBound: () => void;
 
@@ -250,7 +321,7 @@ export class DriftspireEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -264,28 +335,55 @@ export class DriftspireEngine {
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camCurrentLook);
 
-    // Subtle bloom post-processing (high threshold so golden highlights glow cleanly without washout)
+    // Detect software WebGL rasterizers so HalfFloat MSAA never stalls low-end devices or headless compositors
+    let isSoftwareGl = false;
     try {
-      this.composer = new EffectComposer(this.renderer);
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        const gpu = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '');
+        isSoftwareGl = /swiftshader|llvmpipe|software|angle.*swift/i.test(gpu);
+      }
+    } catch {
+      isSoftwareGl = false;
+    }
+
+    // Linear HDR EffectComposer (HalfFloatType so bloom threshold operates cleanly above 1.0!)
+    try {
+      const hdrTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: this.renderer.capabilities.isWebGL2 && !isSoftwareGl ? 2 : 0,
+      });
+      this.composer = new EffectComposer(this.renderer, hdrTarget);
       const renderPass = new RenderPass(this.scene, this.camera);
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.22, // subtle painterly bloom strength
-        0.48, // soft radius
-        0.88, // high threshold — zero neon slop
+        0.14, // crisp restrained golden highlights — ZERO white-out slop
+        0.34, // tight refined radius
+        1.18, // true HDR threshold — sky & white marble stay razor sharp!
       );
+      this.gradePass = new ShaderPass(FILM_GRADE_SHADER);
       const outputPass = new OutputPass();
       this.composer.addPass(renderPass);
       this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.gradePass);
       this.composer.addPass(outputPass);
     } catch {
       this.composer = null;
       this.bloomPass = null;
+      this.gradePass = null;
     }
 
     // Build modular subsystems
     this.textures = createTextureSet();
+    this.textures.setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.environment = createEnvironment(this.scene, this.biomeId);
+    if (isSoftwareGl) {
+      this.environment.sunLight.shadow.mapSize.set(1024, 1024);
+      this.environment.sunLight.shadow.map?.dispose();
+      this.environment.sunLight.shadow.map = null;
+    }
+    this.environment.refreshEnvironmentMap(this.renderer);
     this.world = createWorldGen(this.textures, this.biomeId);
     this.scene.add(this.world.group);
 
@@ -297,6 +395,7 @@ export class DriftspireEngine {
     this.scene.add(this.fx.group);
 
     this.audio = createAudioEngine();
+    this.audio.setVolume(this.volume);
 
     // Seed opening scenic vista
     this.world.reset(1337);
@@ -308,13 +407,31 @@ export class DriftspireEngine {
     this.handleKeyUpBound = (e) => this.onKeyUp(e);
     this.handlePointerDownBound = (e) => this.onPointerDown(e);
     this.handlePointerMoveBound = (e) => this.onPointerMove(e);
-    this.handlePointerUpBound = () => this.onPointerUp();
-    this.handleBlurBound = () => this.keys.clear();
+    this.handlePointerUpBound = (e) => this.onPointerUp(e);
+    this.handleBlurBound = () => {
+      this.keys.clear();
+      this.activePointerId = null;
+      this.pointerActive = false;
+      this.pointerSteerX = 0;
+      this.pointerSteerY = 0;
+      if (this.stickEl) this.stickEl.classList.remove('is-active');
+    };
     this.handleVisibilityBound = () => {
       if (document.hidden && this.phase === 'playing') {
         this.pauseGame();
       }
     };
+
+    // Lightweight floating virtual thumbstick visual (touch only, zero React re-renders!)
+    const stick = document.createElement('div');
+    stick.className = 'ds-stick';
+    stick.setAttribute('aria-hidden', 'true');
+    const knob = document.createElement('div');
+    knob.className = 'ds-stick-knob';
+    stick.appendChild(knob);
+    container.appendChild(stick);
+    this.stickEl = stick;
+    this.stickKnobEl = knob;
 
     window.addEventListener('resize', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
@@ -338,6 +455,7 @@ export class DriftspireEngine {
     this.audio.unlock();
     this.audio.playStart();
     this.phase = 'playing';
+    this.photoFrozen = false;
     this.cameraMode = this.cameraMode === 'cinema' ? 'chase' : this.cameraMode;
     this.world.reset(Math.floor(Math.random() * 99999) + 1);
     this.resetFlightState(false);
@@ -354,8 +472,12 @@ export class DriftspireEngine {
     this.audio.playUiClick();
     this.phase = 'paused';
     this.keys.clear();
+    this.activePointerId = null;
     this.pointerActive = false;
+    this.pointerSteerX = 0;
+    this.pointerSteerY = 0;
     this.touchBoost = false;
+    if (this.stickEl) this.stickEl.classList.remove('is-active');
     this.emitHud();
   }
 
@@ -371,9 +493,14 @@ export class DriftspireEngine {
   public returnToTitle(): void {
     this.audio.playUiClick();
     this.phase = 'title';
+    this.photoFrozen = false;
     this.keys.clear();
+    this.activePointerId = null;
     this.pointerActive = false;
+    this.pointerSteerX = 0;
+    this.pointerSteerY = 0;
     this.touchBoost = false;
+    if (this.stickEl) this.stickEl.classList.remove('is-active');
     this.world.reset(1337);
     this.resetFlightState(true);
     this.emitHud();
@@ -385,6 +512,7 @@ export class DriftspireEngine {
     this.livery = id;
     writeStoredLivery(id);
     this.aircraft.setLivery(id);
+    this.pauseNeedsRender = true;
     this.emitHud();
   }
 
@@ -395,6 +523,46 @@ export class DriftspireEngine {
     if (!next) {
       this.audio.playUiClick();
     }
+    this.emitHud();
+  }
+
+  public toggleInvertY(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.invertY = !this.invertY;
+    this.emitHud();
+  }
+
+  public toggleBloom(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.bloomEnabled = !this.bloomEnabled;
+    if (this.bloomPass) {
+      this.bloomPass.enabled = this.bloomEnabled;
+    }
+    this.pauseNeedsRender = true;
+    this.emitHud();
+  }
+
+  public setVolume(value: number): void {
+    this.audio.unlock();
+    this.volume = clamp(value, 0, 1);
+    this.audio.setVolume(this.volume);
+    this.emitHud();
+  }
+
+  public cycleBiome(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    const idx = BIOME_ORDER.indexOf(this.biomeId);
+    const nextBiome = BIOME_ORDER[(idx + 1) % BIOME_ORDER.length];
+    this.biomeId = nextBiome;
+    this.environment.snapToBiome(nextBiome);
+    this.environment.refreshEnvironmentMap(this.renderer);
+    this.world.setBiomeTint(nextBiome);
+    this.audio.setBiome(nextBiome);
+    this.pauseNeedsRender = true;
+    this.photoNeedsRender = true;
     this.emitHud();
   }
 
@@ -412,18 +580,27 @@ export class DriftspireEngine {
             : 'CINEMA ORBIT';
       this.pushCallout(label, undefined, 'roll', 1.2);
     }
+    this.updateCamera(1.0);
+    this.pauseNeedsRender = true;
+    this.photoNeedsRender = true;
     this.emitHud();
   }
 
   public setTouchBoost(active: boolean): void {
     this.audio.unlock();
     this.touchBoost = active;
+    if (active && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(10);
+    }
   }
 
   public triggerTouchRoll(dir: number): void {
     this.audio.unlock();
     if (this.phase === 'playing') {
       this.pendingRollDir = dir >= 0 ? 1 : -1;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(14);
+      }
     }
   }
 
@@ -458,6 +635,11 @@ export class DriftspireEngine {
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);
     }
+    if (this.stickEl && this.stickEl.parentNode === this.container) {
+      this.container.removeChild(this.stickEl);
+    }
+    this.stickEl = null;
+    this.stickKnobEl = null;
   }
 
   private resetFlightState(isTitleAttract: boolean): void {
@@ -520,8 +702,8 @@ export class DriftspireEngine {
     this.fx.reset();
 
     if (isTitleAttract) {
-      this.camCurrentPos.set(11, 20.5, 42);
-      this.camCurrentLook.set(0, 15, -36);
+      this.camCurrentPos.set(-10, 20.6, 46.5);
+      this.camCurrentLook.set(-14.5, 17.2, -32);
     } else {
       this.camCurrentPos.set(0, 21.5, 41);
       this.camCurrentLook.set(0, 14.5, -45);
@@ -620,6 +802,7 @@ export class DriftspireEngine {
     if (this.bloomPass) {
       this.bloomPass.setSize(width, height);
     }
+    this.pauseNeedsRender = true;
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -643,6 +826,21 @@ export class DriftspireEngine {
 
     if (code === 'KeyV' || lowerKey === 'v') {
       this.cycleCameraMode();
+      return;
+    }
+
+    if (code === 'KeyF' || lowerKey === 'f') {
+      this.photoFrozen = !this.photoFrozen;
+      this.photoNeedsRender = true;
+      return;
+    }
+
+    if (
+      (code === 'KeyB' || lowerKey === 'b') &&
+      (this.phase === 'title' || this.cameraMode === 'cinema' || this.photoFrozen)
+    ) {
+      this.cycleBiome();
+      this.photoNeedsRender = true;
       return;
     }
 
@@ -710,28 +908,67 @@ export class DriftspireEngine {
   private onPointerDown(e: PointerEvent): void {
     if (this.phase !== 'playing') return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (this.activePointerId !== null) return; // keep steering finger dedicated during multi-touch!
     this.audio.unlock();
+    this.activePointerId = e.pointerId;
     this.pointerActive = true;
-    this.updatePointerSteer(e);
+    this.pointerOriginX = e.clientX;
+    this.pointerOriginY = e.clientY;
+    this.pointerSteerX = 0;
+    this.pointerSteerY = 0;
+    if (this.stickEl && this.stickKnobEl && e.pointerType !== 'mouse') {
+      this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+      this.stickKnobEl.style.transform = 'translate(-50%, -50%)';
+      this.stickEl.classList.add('is-active');
+    }
   }
 
   private onPointerMove(e: PointerEvent): void {
     if (!this.pointerActive || this.phase !== 'playing') return;
+    if (this.activePointerId !== e.pointerId) return;
     this.updatePointerSteer(e);
   }
 
-  private onPointerUp(): void {
+  private onPointerUp(e: PointerEvent): void {
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+    this.activePointerId = null;
     this.pointerActive = false;
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
+    if (this.stickEl) {
+      this.stickEl.classList.remove('is-active');
+    }
   }
 
   private updatePointerSteer(e: PointerEvent): void {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1;
-    this.pointerSteerX = clamp(nx * 1.35, -1, 1);
-    this.pointerSteerY = clamp(-ny * 1.35, -1, 1);
+    const maxRadius = 56;
+    const dx = e.clientX - this.pointerOriginX;
+    const dy = e.clientY - this.pointerOriginY;
+    const dist = Math.hypot(dx, dy);
+    const deadzone = 5;
+
+    if (dist < deadzone) {
+      this.pointerSteerX = 0;
+      this.pointerSteerY = 0;
+      if (this.stickKnobEl) {
+        this.stickKnobEl.style.transform = 'translate(-50%, -50%)';
+      }
+      return;
+    }
+
+    const clampedDist = Math.min(dist, maxRadius);
+    const nx = dx / Math.max(dist, 0.0001);
+    const ny = dy / Math.max(dist, 0.0001);
+    const mag = (clampedDist - deadzone) / (maxRadius - deadzone);
+
+    this.pointerSteerX = clamp(nx * mag, -1, 1);
+    this.pointerSteerY = clamp(-ny * mag, -1, 1);
+
+    if (this.stickKnobEl && e.pointerType !== 'mouse') {
+      const kx = nx * clampedDist;
+      const ky = ny * clampedDist;
+      this.stickKnobEl.style.transform = `translate(calc(-50% + ${kx.toFixed(1)}px), calc(-50% + ${ky.toFixed(1)}px))`;
+    }
   }
 
   private readPlayerSteering(): { steerX: number; steerY: number; boost: boolean } {
@@ -745,6 +982,10 @@ export class DriftspireEngine {
     if (sx === 0 && sy === 0 && this.pointerActive) {
       sx = this.pointerSteerX;
       sy = this.pointerSteerY;
+    }
+
+    if (this.invertY) {
+      sy = -sy;
     }
 
     const boost =
@@ -773,11 +1014,23 @@ export class DriftspireEngine {
       this.fpsTimer = 0;
     }
 
-    if (this.phase === 'paused') {
-      this.audio.updateFlight(rawDt, false, 0, false, false, true);
-      this.renderFrame();
+    if (this.photoFrozen) {
+      if (this.photoNeedsRender) {
+        this.photoNeedsRender = false;
+        this.renderFrame();
+      }
       return;
     }
+
+    if (this.phase === 'paused') {
+      this.audio.updateFlight(rawDt, false, 0, false, false, true);
+      if (this.pauseNeedsRender) {
+        this.pauseNeedsRender = false;
+        this.renderFrame();
+      }
+      return;
+    }
+    this.pauseNeedsRender = true;
 
     // Dramatic freeze-frame hitstop
     if (this.hitstopTimer > 0) {
@@ -1024,10 +1277,17 @@ export class DriftspireEngine {
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.1);
     this.fovKick = Math.max(0, this.fovKick - dt * 11.5);
 
-    // Subtle radiant bloom swell during SUNSURGE hyperflow
+    // Subtle radiant bloom swell during SUNSURGE hyperflow (strictly restrained for zero whiteout)
     if (this.bloomPass) {
-      const targetBloom = this.sunSurgeActive ? 0.30 : this.isBoosting ? 0.26 : 0.22;
+      const targetBloom = this.sunSurgeActive ? 0.21 : this.isBoosting ? 0.17 : 0.14;
       this.bloomPass.strength = damp(this.bloomPass.strength, targetBloom, 4.0, dt);
+    }
+
+    if (this.iblRefreshTimer > 0) {
+      this.iblRefreshTimer -= dt;
+      if (this.iblRefreshTimer <= 0) {
+        this.environment.refreshEnvironmentMap(this.renderer);
+      }
     }
 
     // Ocean crash check
@@ -1141,6 +1401,7 @@ export class DriftspireEngine {
             const nextBiome = BIOME_ORDER[(this.sector - 1) % BIOME_ORDER.length];
             this.biomeId = nextBiome;
             this.environment.setTargetBiome(nextBiome);
+            this.iblRefreshTimer = 1.2;
             this.world.setBiomeTint(nextBiome);
             this.audio.setBiome(nextBiome);
             this.audio.playSectorUp();
@@ -1314,8 +1575,15 @@ export class DriftspireEngine {
     this.hitstopTimer = MIN_HITSTOP;
     this.shakeIntensity = 0.85;
     this.keys.clear();
+    this.activePointerId = null;
     this.pointerActive = false;
+    this.pointerSteerX = 0;
+    this.pointerSteerY = 0;
     this.touchBoost = false;
+    if (this.stickEl) this.stickEl.classList.remove('is-active');
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([35, 30, 50]);
+    }
 
     this.aircraft.setVisible(false);
     this.fx.emitCrashExplosion(this.playerPos, LIVERIES[this.livery].hullHex);
@@ -1335,19 +1603,19 @@ export class DriftspireEngine {
     );
 
     if (this.phase === 'title') {
-      // Sweeping heroic trailer angle on live title screen!
+      // Sweeping heroic trailer angle: shift arch & glider cleanly to the RIGHT 62% so DRIFTSPIRE sits over open sky!
       const sway = Math.sin(this.elapsed * 0.24);
       this.tmpCamTarget.set(
-        this.playerPos.x + 8.5 + sway * 5.2,
-        this.playerPos.y + 4.4 + Math.cos(this.elapsed * 0.31) * 1.4,
-        this.playerPos.z + 18.5,
+        this.playerPos.x - 9.5 + sway * 3.8,
+        this.playerPos.y + 5.6 + Math.cos(this.elapsed * 0.31) * 1.1,
+        this.playerPos.z + 24.5,
       );
-      this.tmpCamLook.set(this.playerPos.x - 1.5, this.playerPos.y + 0.8, this.playerPos.z - 42);
+      this.tmpCamLook.set(this.playerPos.x - 13.5, this.playerPos.y + 2.2, this.playerPos.z - 52);
       this.camCurrentPos.lerp(this.tmpCamTarget, 1 - Math.exp(-3.4 * dt));
       this.camCurrentLook.lerp(this.tmpCamLook, 1 - Math.exp(-4.5 * dt));
       this.camera.position.copy(this.camCurrentPos);
       this.camera.lookAt(this.camCurrentLook);
-      this.cameraFov = damp(this.cameraFov, 56, 3.0, dt);
+      this.cameraFov = damp(this.cameraFov, 55, 3.0, dt);
       if (Math.abs(this.camera.fov - this.cameraFov) > 0.05) {
         this.camera.fov = this.cameraFov;
         this.camera.updateProjectionMatrix();
@@ -1356,13 +1624,28 @@ export class DriftspireEngine {
     }
 
     if (this.cameraMode === 'cinema') {
-      const orbit = this.elapsed * 0.42;
+      // Start at a dramatic 3/4 front-quarter hero angle showcasing cockpit, prop blur, livery & arch!
+      const orbit = this.elapsed * 0.34 + Math.PI * 0.72;
       this.tmpCamTarget.set(
-        this.playerPos.x + Math.sin(orbit) * 20,
-        this.playerPos.y + 5.8 + Math.sin(orbit * 1.3) * 2.5,
-        this.playerPos.z + Math.cos(orbit) * 18 + 8,
+        this.playerPos.x + Math.sin(orbit) * 14.2,
+        this.playerPos.y + 3.6 + Math.sin(orbit * 1.15) * 1.3,
+        this.playerPos.z + Math.cos(orbit) * 13.5,
       );
-      this.tmpCamLook.set(this.playerPos.x, this.playerPos.y + 0.6, this.playerPos.z - 6);
+      // Collision-aware avoidance: push Cinema Orbit camera cleanly clear of cliffs/spires!
+      for (const col of this.world.colliders) {
+        const dist = this.distanceToCollider(col, this.tmpCamTarget, this.tmpClosest);
+        if (dist < 7.5) {
+          this.tmpVecC.subVectors(this.tmpCamTarget, this.tmpClosest);
+          if (this.tmpVecC.lengthSq() < 0.001) {
+            this.tmpVecC.set(0, 1, 0);
+          } else {
+            this.tmpVecC.normalize();
+          }
+          this.tmpCamTarget.addScaledVector(this.tmpVecC, 7.5 - dist);
+          this.tmpCamTarget.y = Math.max(this.tmpCamTarget.y, this.playerPos.y + 4.2);
+        }
+      }
+      this.tmpCamLook.set(this.playerPos.x, this.playerPos.y + 0.35, this.playerPos.z - 2.5);
     } else if (this.cameraMode === 'close') {
       this.tmpCamTarget.set(
         this.playerPos.x - Math.sin(this.yaw) * 10.5,
@@ -1414,6 +1697,9 @@ export class DriftspireEngine {
   }
 
   private renderFrame(): void {
+    if (this.gradePass) {
+      this.gradePass.uniforms.uTime.value = this.elapsed;
+    }
     if (this.composer) {
       this.composer.render();
     } else {
@@ -1456,6 +1742,9 @@ export class DriftspireEngine {
       sectorRoman: toRoman(this.sector),
       cameraMode: this.cameraMode,
       muted: this.audio.isMuted(),
+      invertY: this.invertY,
+      bloomEnabled: this.bloomEnabled,
+      volume: this.volume,
       livery: this.livery,
       medal: computeMedal(this.score),
       crashReason: this.crashReason,
