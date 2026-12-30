@@ -7,7 +7,6 @@ import {
   Pause,
   RotateCcw,
   RotateCw,
-  Sparkles,
   Volume2,
   VolumeX,
   Wind,
@@ -31,6 +30,9 @@ type HudExtended = HudSnapshot & {
   lockY?: number;
   lockHpRatio?: number;
   incomingShot?: boolean;
+  throttle?: number;
+  isBraking?: boolean;
+  mouseSteer?: boolean;
 };
 
 function useCompactOrTouch(): boolean {
@@ -90,6 +92,7 @@ export interface HudProps {
   onTouchRoll: (dir: number) => void;
   onFireStart?: () => void;
   onFireEnd?: () => void;
+  onCycleThrottle?: () => void;
 }
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -134,8 +137,6 @@ function renderCalloutIcon(tone: CalloutTone): React.JSX.Element | null {
   switch (tone) {
     case 'thermal':
       return <Wind size={17} strokeWidth={2.2} aria-hidden="true" />;
-    case 'shard':
-      return <Sparkles size={16} strokeWidth={2.2} aria-hidden="true" />;
     case 'best':
       return <Award size={17} strokeWidth={2.2} aria-hidden="true" />;
     default:
@@ -152,6 +153,7 @@ export function Hud({
   onTouchRoll,
   onFireStart,
   onFireEnd,
+  onCycleThrottle,
 }: HudProps): React.JSX.Element | null {
   const isCompactOrTouch = useCompactOrTouch();
   const firePointerIdRef = useRef<number | null>(null);
@@ -241,14 +243,28 @@ export function Hud({
   const clampedSpeed = Math.max(0, Math.min(1, hud.speedRatio));
   const clampedBoost = Math.max(0, Math.min(1, hud.boost));
   const clampedRoll = Math.max(0, Math.min(1, hud.rollCooldown));
-  const rollReady = clampedRoll >= 0.99 && !hud.isRolling;
+  const throttle = Math.max(
+    0,
+    Math.min(1, typeof hudExt.throttle === 'number' && Number.isFinite(hudExt.throttle) ? hudExt.throttle : 0.55),
+  );
+  const isBraking = Boolean(hudExt.isBraking);
+  const throttlePct = Math.round(throttle * 100);
+  const throttleLabel = isBraking
+    ? 'BRAKE'
+    : hud.isBoosting
+      ? 'BOOST'
+      : throttle >= 0.92
+        ? `FULL ${throttlePct}%`
+        : throttle <= 0.28
+          ? `GLIDE ${throttlePct}%`
+          : `THR ${throttlePct}%`;
 
   const comboOffset = COMBO_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, hud.comboTimer)));
   const ringsInSector = hud.ringsPassed % WORLD_CONSTANTS.RINGS_PER_SECTOR;
 
   const bankDeg = (-hud.bankAngle * 180) / Math.PI;
-  const reticleOffsetX = Math.max(-1, Math.min(1, hud.reticleX)) * 60;
-  const reticleOffsetY = Math.max(-1, Math.min(1, hud.reticleY)) * 42;
+  const reticleOffsetX = Math.max(-1, Math.min(1, hud.reticleX)) * 92;
+  const reticleOffsetY = -Math.max(-1, Math.min(1, hud.reticleY)) * 62;
   const isCinema = hud.cameraMode === 'cinema';
   const reticlePipColor = isFiring
     ? '#ffd976'
@@ -592,7 +608,6 @@ export function Hud({
 
             {hud.sunSurge && (
               <div className="hud-surge-pill" role="status">
-                <Sparkles size={11} strokeWidth={2.5} aria-hidden="true" />
                 <span>SURGE ×2</span>
               </div>
             )}
@@ -600,17 +615,14 @@ export function Hud({
 
           <div className="hud-best-line">
             {hud.isNewBest && hud.score > 0 ? (
-              <span className="hud-best-tag">
-                <Sparkles size={10} strokeWidth={2.4} aria-hidden="true" />
-                NEW BEST
-              </span>
+              <span className="hud-best-tag">NEW BEST</span>
             ) : (
               <>
                 <span>BEST</span>
                 <strong>{Math.max(hud.bestScore, hud.score).toLocaleString('en-US')}</strong>
                 {hud.pointsToBest > 0 && (
                   <span className="hud-chase-hint">
-                    · {hud.pointsToBest.toLocaleString('en-US')} TO GO
+                    / {hud.pointsToBest.toLocaleString('en-US')} TO GO
                   </span>
                 )}
               </>
@@ -673,10 +685,10 @@ export function Hud({
           </div>
         </div>
 
-        {/* Top-Center Sector, Ring Progress & Compact Wave/KO Badge */}
+        {/* Top-Center Sector, Ring Progress & Compact Wave/KO Counter */}
         <div className="hud-sector">
           <div className="hud-sector-label">
-            <span className="hud-sector-roman">SECTOR {hud.sectorRoman}</span>
+            <span className="hud-sector-roman">{hud.sectorRoman}</span>
             <span className="hud-sector-sep hud-sector-biome-sep" aria-hidden="true" />
             <span className="hud-sector-biome">{hud.biomeName}</span>
             {hud.mode === 'campaign' && (
@@ -708,11 +720,11 @@ export function Hud({
               <div className="hud-combat-badge" role="status" aria-label={combatAriaLabel}>
                 {wave > 0 && (
                   <span>
-                    WAVE <strong>{wave}</strong>
+                    W<strong>{wave}</strong>
                   </span>
                 )}
                 {wave > 0 && enemiesAlive > 0 && (
-                  <span className="hud-combat-dot" aria-hidden="true" />
+                  <span className="hud-combat-sep-slash" aria-hidden="true">/</span>
                 )}
                 {enemiesAlive > 0 && (
                   <span className="hud-combat-live">
@@ -721,7 +733,7 @@ export function Hud({
                   </span>
                 )}
                 {(wave > 0 || enemiesAlive > 0) && (
-                  <span className="hud-combat-dot" aria-hidden="true" />
+                  <span className="hud-combat-sep-slash" aria-hidden="true">/</span>
                 )}
                 <span>
                   <strong>{kills}</strong> KO
@@ -814,18 +826,7 @@ export function Hud({
               <stop offset="50%" stopColor="#ffe89c" />
               <stop offset="100%" stopColor="#ffaa5c" />
             </linearGradient>
-            <radialGradient id="avionicsGlow" cx="190" cy="82" r="168" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="rgba(10, 24, 38, 0.56)" />
-              <stop offset="56%" stopColor="rgba(12, 30, 46, 0.34)" />
-              <stop offset="100%" stopColor="rgba(12, 30, 46, 0)" />
-            </radialGradient>
           </defs>
-
-          {/* Soft atmospheric maritime-ink wash anchoring readouts over bright water */}
-          <path
-            d="M 40 86 A 224 224 0 0 1 340 86 L 326 112 L 54 112 Z"
-            fill="url(#avionicsGlow)"
-          />
 
           {/* Outer Airspeed Arc Track & Fill */}
           <path
@@ -913,25 +914,11 @@ export function Hud({
           <div className="hud-roll-pip">
             {diveCharge > 0.25 ? (
               <div className={`hud-roll-badge${diveCharge >= 0.65 ? ' is-ready' : ' is-diving'}`}>
-                <span className="hud-roll-diamond" aria-hidden="true" />
                 <span>{diveCharge >= 0.65 ? 'PULL UP!' : 'DIVE'}</span>
               </div>
-            ) : !isCompactOrTouch || hud.isRolling ? (
-              <div
-                className={`hud-roll-badge${rollReady ? ' is-ready' : ''}${hud.isRolling ? ' is-rolling' : ''}${isFiring && !hud.isRolling ? ' is-firing' : ''}${!hud.isRolling ? ' hud-desktop-keycap' : ''}`}
-              >
-                <span className="hud-roll-diamond" aria-hidden="true" />
-                {hud.isRolling ? (
-                  <span>ROLL</span>
-                ) : (
-                  <span className="hud-keycap-pair">
-                    <span>Q / E</span>
-                    <span className="hud-keycap-sep" aria-hidden="true" />
-                    <span className={`hud-fire-hint${isFiring ? ' is-active' : ''}`}>
-                      J / LMB
-                    </span>
-                  </span>
-                )}
+            ) : hud.isRolling ? (
+              <div className="hud-roll-badge is-rolling">
+                <span>ROLL</span>
               </div>
             ) : null}
             <div className="hud-roll-bar" aria-hidden="true">
@@ -948,6 +935,30 @@ export function Hud({
                 }}
               />
             </div>
+
+            <button
+              type="button"
+              className={`hud-throttle-btn${isBraking ? ' is-braking' : hud.isBoosting ? ' is-boosting' : throttle >= 0.92 ? ' is-full' : ''}`}
+              onClick={
+                onCycleThrottle
+                  ? (e) => {
+                      e.stopPropagation();
+                      e.currentTarget.blur();
+                      onCycleThrottle();
+                    }
+                  : undefined
+              }
+              title="Throttle (Scroll / T / [ ] · Hold Ctrl to brake)"
+              aria-label={`Throttle ${throttleLabel}. Press T or scroll to adjust.`}
+            >
+              <span>{throttleLabel}</span>
+              <span className="hud-throttle-bar" aria-hidden="true">
+                <span
+                  className="hud-throttle-fill"
+                  style={{ width: `${isBraking ? 8 : hud.isBoosting ? 100 : throttlePct}%` }}
+                />
+              </span>
+            </button>
           </div>
 
           <div className="hud-gauge-stat">

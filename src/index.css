@@ -873,7 +873,7 @@ button:focus-visible {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 0 28px 12px;
+  padding: 0 28px 10px;
 }
 
 .hud-gauge-stat {
@@ -918,8 +918,8 @@ button:focus-visible {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 1px;
+  gap: 3px;
+  margin-bottom: -6px;
 }
 
 .hud-roll-badge {
@@ -928,14 +928,14 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 4px 10px;
+  padding: 2px 9px;
   border-radius: var(--radius-pill);
   background: rgba(20, 38, 54, 0.42);
   border: 1px solid rgba(251, 246, 236, 0.28);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   font-family: var(--font-mono);
-  font-size: 0.6rem;
+  font-size: 0.56rem;
   font-weight: 600;
   letter-spacing: 0.14em;
   color: rgba(251, 246, 236, 0.65);
@@ -983,6 +983,80 @@ button:focus-visible {
   background: var(--brass-bright);
   border-radius: 2px;
   transition: width 0.08s linear;
+}
+
+.hud-throttle-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 10px 3px;
+  min-width: 78px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(242, 207, 126, 0.42);
+  background: rgba(14, 29, 43, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(251, 246, 236, 0.92);
+  text-shadow: 0 1px 2px rgba(8, 20, 32, 0.85);
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.hud-throttle-btn:hover {
+  border-color: rgba(255, 226, 142, 0.86);
+  background: rgba(18, 38, 56, 0.72);
+  color: var(--brass-bright);
+}
+
+.hud-throttle-btn:active {
+  transform: scale(0.95);
+}
+
+.hud-throttle-btn.is-braking {
+  color: #b7fff8;
+  border-color: rgba(125, 230, 222, 0.76);
+  background: rgba(14, 48, 54, 0.72);
+}
+
+.hud-throttle-btn.is-full {
+  color: var(--brass-bright);
+  border-color: rgba(255, 214, 118, 0.82);
+  background: rgba(48, 32, 14, 0.66);
+}
+
+.hud-throttle-btn.is-boosting {
+  color: #fff2c4;
+  border-color: rgba(255, 228, 142, 0.95);
+  background: rgba(122, 56, 24, 0.72);
+}
+
+.hud-throttle-bar {
+  width: 100%;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(251, 246, 236, 0.2);
+  overflow: hidden;
+}
+
+.hud-throttle-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #f2cf7e, #ffaa5c);
+  transition: width 0.08s ease-out;
+}
+
+.hud-throttle-btn.is-braking .hud-throttle-fill {
+  background: #7de6de;
+}
+
+.hud-throttle-btn.is-boosting .hud-throttle-fill {
+  background: #ffe998;
 }
 
 /* ─── Touch Controls (Coarse Pointer, Touch Devices & Narrow Viewports) ──── */
@@ -1838,7 +1912,7 @@ button:focus-visible {
 
 .panel-settings-strip {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -3210,4 +3284,763 @@ body,
     transform: translateX(-50%) scale(0.76);
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STUDIO ART-DIRECTION PASS — VINTAGE AVIATION INSTRUMENTS (NO PILL SOUP)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-ink: #111f2c;
+  --ui-ink-deep: #0b1620;
+  --ui-paper: #f6efe0;
+  --ui-brass: #e6bc66;
+  --ui-brass-dim: rgba(230, 188, 102, 0.42);
+  --ui-terracotta: #c85430;
+  --ui-terracotta-edge: #8d3418;
+  --ui-hairline: rgba(246, 239, 224, 0.28);
+}
+
+/* ─── Open-Sky Top HUD (Zero Floating Dark Capsules) ──────────────────────── */
+
+.hud-top-scrim {
+  height: 124px;
+  background: linear-gradient(
+    180deg,
+    rgba(8, 18, 28, 0.56) 0%,
+    rgba(8, 18, 28, 0.22) 56%,
+    rgba(8, 18, 28, 0) 100%
+  );
+}
+
+.hud-score {
+  font-size: clamp(2rem, 3.6vw, 2.7rem);
+  letter-spacing: -0.02em;
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.92),
+    0 3px 12px rgba(6, 14, 24, 0.55);
+}
+
+.hud-score.is-surge {
+  color: #ffe8a3;
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.95),
+    0 3px 12px rgba(6, 14, 24, 0.58);
+}
+
+.hud-combo {
+  border-radius: 3px;
+  background: rgba(11, 22, 32, 0.68);
+  border: 1px solid rgba(230, 188, 102, 0.78);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.hud-combo.is-surge {
+  border-color: #ffe699;
+  box-shadow: none;
+}
+
+.hud-combo-ring {
+  opacity: 0.7;
+}
+
+.hud-surge-pill {
+  border-radius: 2px;
+  padding: 4px 8px;
+  background: #e6bc66;
+  color: #10202e;
+  border: 1px solid rgba(11, 22, 32, 0.55);
+  box-shadow: none;
+  letter-spacing: 0.16em;
+  font-size: 9.5px;
+}
+
+.hud-best-line,
+.hud-best-line:has(.hud-best-tag) {
+  margin-top: 1px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  color: rgba(246, 239, 224, 0.94);
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.98),
+    0 0 8px rgba(6, 14, 24, 0.58);
+}
+
+.hud-best-line strong {
+  color: #f4cf7a;
+  font-weight: 700;
+}
+
+.hud-best-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(230, 188, 102, 0.92);
+  color: #10202e;
+  font-weight: 700;
+  text-shadow: none;
+}
+
+/* Engraved brass Aegis pips directly over sky — no dark pill wrapper */
+.hud-aegis-row {
+  margin-top: 4px;
+  padding: 2px 0 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-top: 1px solid rgba(246, 239, 224, 0.28);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.hud-aegis-row.is-critical {
+  border-top-color: rgba(232, 110, 82, 0.82);
+}
+
+.hud-aegis-row.is-incoming {
+  background: transparent;
+  border-top-color: #ff8b70;
+  animation: none;
+}
+
+.hud-aegis-label {
+  font-size: 0.54rem;
+  letter-spacing: 0.2em;
+  color: rgba(246, 239, 224, 0.92);
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.98),
+    0 0 8px rgba(6, 14, 24, 0.56);
+}
+
+.hud-aegis-pip.is-intact {
+  filter: drop-shadow(0 1px 2px rgba(8, 18, 28, 0.72));
+}
+
+/* Top-Center Sector & Wave Strip — clean editorial line, zero capsule soup */
+.hud-sector-label {
+  padding: 0 2px 4px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(246, 239, 224, 0.42);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  font-size: 0.66rem;
+  letter-spacing: 0.19em;
+  color: #f6efe0;
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.98),
+    0 0 10px rgba(6, 14, 24, 0.55);
+}
+
+.hud-sector-roman {
+  color: #f4cf7a;
+}
+
+.hud-sector-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: rgba(244, 207, 122, 0.86);
+}
+
+.hud-sector-sub {
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  gap: 8px 12px;
+}
+
+.hud-ring-dot {
+  border-radius: 0;
+  border-color: rgba(246, 239, 224, 0.7);
+  filter: drop-shadow(0 1px 2px rgba(6, 14, 24, 0.82));
+}
+
+.hud-ring-dot.is-filled {
+  background: #f4cf7a;
+  border-color: #f4cf7a;
+  box-shadow: none;
+}
+
+.hud-combat-badge {
+  padding: 1px 0 1px 10px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(230, 188, 102, 0.58);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  color: #f6efe0;
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.98),
+    0 0 8px rgba(6, 14, 24, 0.68);
+}
+
+.hud-combat-sep-slash {
+  color: rgba(230, 188, 102, 0.76);
+  font-weight: 400;
+}
+
+/* Crisp bare-sky action callout (no dark rounded pill box) */
+.hud-callout {
+  background: transparent;
+  border: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  padding: 6px 12px;
+}
+
+.hud-callout-title {
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.95),
+    0 4px 16px rgba(6, 14, 24, 0.68);
+}
+
+.hud-callout-sub {
+  text-shadow:
+    0 1px 2px rgba(6, 14, 24, 0.96),
+    0 2px 10px rgba(6, 14, 24, 0.72);
+}
+
+/* ─── Top-Right Cockpit Utility Keys (No White iOS Circles!) ──────────────── */
+
+.hud-icon-btn {
+  border-radius: 3px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  background: rgba(11, 22, 32, 0.64);
+  border: 1px solid rgba(246, 239, 224, 0.38);
+  color: #f6efe0;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.hud-icon-btn:hover {
+  background: rgba(11, 22, 32, 0.88);
+  border-color: var(--ui-brass);
+  color: var(--ui-brass);
+  transform: none;
+}
+
+.hud-icon-btn:hover .hud-icon-btn-label {
+  color: var(--ui-brass);
+}
+
+.hud-icon-btn:active {
+  background: var(--ui-brass);
+  color: var(--ui-ink-deep);
+}
+
+.hud-icon-btn:active .hud-icon-btn-label {
+  color: var(--ui-ink-deep);
+}
+
+.hud-icon-btn-label {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #f6efe0;
+}
+
+/* ─── Clean Bottom Avionics Dial (Zero Muddy Gray Blob) ──────────────────── */
+
+.hud-avionics::before {
+  display: none;
+}
+
+.hud-avionics-svg {
+  filter: drop-shadow(0 1px 3px rgba(8, 18, 28, 0.65));
+}
+
+.hud-avionics-readouts {
+  padding: 0 32px 8px;
+}
+
+.hud-gauge-value {
+  font-size: clamp(1.32rem, 2.1vw, 1.62rem);
+  font-weight: 600;
+  text-shadow:
+    0 1px 0 rgba(8, 18, 28, 0.9),
+    0 2px 10px rgba(8, 18, 28, 0.55);
+}
+
+.hud-gauge-unit {
+  font-size: 0.56rem;
+  letter-spacing: 0.22em;
+  color: rgba(246, 239, 224, 0.84);
+}
+
+.hud-roll-pip {
+  gap: 4px;
+  margin-bottom: -2px;
+}
+
+.hud-roll-badge {
+  border-radius: 2px;
+  padding: 2px 8px;
+  background: rgba(11, 22, 32, 0.64);
+  border: 1px solid rgba(246, 239, 224, 0.34);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-size: 0.56rem;
+  letter-spacing: 0.18em;
+  color: var(--ui-brass);
+  animation: none;
+}
+
+.hud-roll-badge.is-ready {
+  animation: none;
+  border-color: var(--ui-brass);
+}
+
+.hud-roll-bar {
+  width: 56px;
+  height: 2px;
+  border-radius: 0;
+  background: rgba(246, 239, 224, 0.2);
+}
+
+.hud-roll-bar-fill {
+  border-radius: 0;
+}
+
+.hud-throttle-btn {
+  min-width: 88px;
+  padding: 3px 8px 4px;
+  border-radius: 2px;
+  background: rgba(11, 22, 32, 0.44);
+  border: 1px solid rgba(246, 239, 224, 0.34);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  gap: 3px;
+}
+
+.hud-throttle-btn:hover {
+  background: rgba(11, 22, 32, 0.78);
+  border-color: var(--ui-brass);
+}
+
+.hud-throttle-btn.is-braking {
+  background: rgba(12, 42, 48, 0.78);
+  border-color: #7de6de;
+}
+
+.hud-throttle-btn.is-full {
+  background: rgba(46, 30, 12, 0.72);
+  border-color: var(--ui-brass);
+}
+
+.hud-throttle-btn.is-boosting {
+  background: rgba(168, 66, 34, 0.86);
+  border-color: #f4cf7a;
+  color: #fff6dc;
+}
+
+.hud-throttle-bar {
+  height: 3px;
+  border-radius: 0;
+  background: rgba(246, 239, 224, 0.22);
+}
+
+.hud-throttle-fill {
+  border-radius: 0;
+  background: var(--ui-brass);
+}
+
+/* ─── Lock Reticle Tag ───────────────────────────────────────────────────── */
+
+.hud-lock-tag {
+  border-radius: 2px;
+  padding: 1px 5px;
+  background: rgba(11, 22, 32, 0.78);
+  border: 1px solid rgba(230, 188, 102, 0.72);
+  letter-spacing: 0.22em;
+}
+
+/* ─── Mobile Tactile Cockpit Buttons (No Neon Jelly-Beans) ───────────────── */
+
+.hud-root.is-touch .hud-touch-btn,
+.hud-touch-btn {
+  border-radius: 4px;
+  background: rgba(11, 22, 32, 0.56);
+  border: 1.5px solid rgba(246, 239, 224, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: none;
+  color: #f6efe0;
+}
+
+.hud-root.is-touch .hud-touch-fire,
+.hud-touch-fire {
+  border-radius: 4px;
+  background: rgba(11, 22, 32, 0.62);
+  border: 1.5px solid rgba(230, 188, 102, 0.76);
+  color: #f4cf7a;
+  box-shadow: none;
+}
+
+.hud-root.is-touch .hud-touch-fire.is-active,
+.hud-touch-fire.is-active {
+  background: #e6bc66;
+  color: #10202e;
+  border-color: #fff2cf;
+  box-shadow: none;
+}
+
+.hud-root.is-touch .hud-touch-boost,
+.hud-touch-boost {
+  border-radius: 4px;
+  background: rgba(168, 64, 34, 0.84);
+  border: 1.5px solid rgba(255, 226, 174, 0.66);
+  color: #fff5e1;
+  box-shadow: none;
+}
+
+.hud-root.is-touch .hud-touch-boost.is-active,
+.hud-touch-boost.is-active {
+  background: #cf5632;
+  border-color: #fff6dc;
+  box-shadow: none;
+}
+
+/* ─── Editorial Film-Poster Title Screen ─────────────────────────────────── */
+
+.title-mode-badge {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  color: rgba(246, 239, 224, 0.86);
+  font-size: 0.62rem;
+  letter-spacing: 0.22em;
+  text-shadow: 0 1px 3px rgba(8, 18, 28, 0.9);
+}
+
+.title-best-pill {
+  padding: 0 0 3px;
+  border: none;
+  border-bottom: 1px solid rgba(230, 188, 102, 0.62);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.title-film-btn {
+  border-radius: 3px;
+  height: 34px;
+  padding: 0 11px;
+  background: rgba(11, 22, 32, 0.56);
+  border: 1px solid rgba(246, 239, 224, 0.34);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: none;
+  letter-spacing: 0.16em;
+  font-size: 0.58rem;
+}
+
+.title-film-btn:hover {
+  border-color: var(--ui-brass);
+  color: var(--ui-brass);
+  background: rgba(11, 22, 32, 0.82);
+}
+
+.title-mute-btn {
+  border-radius: 3px;
+}
+
+.title-rule {
+  margin: 8px 0 12px;
+}
+
+.title-rule-line {
+  height: 1px;
+  background: rgba(246, 239, 224, 0.42);
+}
+
+.title-rule-line.is-leading {
+  background: var(--ui-brass);
+}
+
+.title-tagline {
+  font-style: normal;
+  font-size: clamp(0.95rem, 1.35vw, 1.08rem);
+  letter-spacing: 0.01em;
+  color: rgba(246, 239, 224, 0.9);
+  max-width: 390px;
+}
+
+/* Sharp Architectural Buttons — Zero Fuzzy Glow Blobs */
+.btn-primary,
+.title-play-btn {
+  border-radius: 3px;
+  background: var(--ui-terracotta);
+  border: 1px solid rgba(255, 232, 198, 0.38);
+  border-bottom: 3px solid var(--ui-terracotta-edge);
+  color: #fff8eb;
+  box-shadow: 0 4px 14px rgba(8, 18, 28, 0.34);
+  letter-spacing: 0.2em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 13px 30px;
+  transition: transform 0.12s var(--ease-tactile), background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.btn-primary:hover,
+.title-play-btn:hover {
+  background: #d85f38;
+  border-color: rgba(255, 238, 206, 0.62);
+  border-bottom-color: var(--ui-terracotta-edge);
+  box-shadow: 0 6px 16px rgba(8, 18, 28, 0.4);
+  transform: translateY(-1px);
+}
+
+.btn-primary:active,
+.title-play-btn:active {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+  box-shadow: none;
+}
+
+.btn-secondary {
+  border-radius: 3px;
+  background: transparent;
+  border: 1.5px solid rgba(17, 31, 44, 0.42);
+  border-bottom: 3px solid rgba(17, 31, 44, 0.48);
+  color: var(--ui-ink);
+  box-shadow: none;
+  letter-spacing: 0.14em;
+}
+
+.btn-secondary:hover {
+  background: rgba(17, 31, 44, 0.06);
+  border-color: var(--ui-ink);
+  box-shadow: none;
+}
+
+.btn-endless-pill {
+  border-radius: 3px;
+  background: rgba(11, 22, 32, 0.56);
+  border: 1px solid rgba(246, 239, 224, 0.44);
+  border-bottom: 3px solid rgba(11, 22, 32, 0.8);
+  color: #f6efe0;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: none;
+  letter-spacing: 0.18em;
+  font-size: 0.72rem;
+  padding: 13px 22px;
+}
+
+.btn-endless-pill:hover {
+  background: rgba(11, 22, 32, 0.84);
+  border-color: var(--ui-brass);
+  color: var(--ui-brass);
+}
+
+/* Blueprint Underline Livery Tabs (Instead of Rounded Pills!) */
+.livery-chip {
+  border-radius: 2px;
+  background: rgba(11, 22, 32, 0.44);
+  border: 1px solid rgba(246, 239, 224, 0.24);
+  border-bottom: 2px solid transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  padding: 6px 12px 6px 9px;
+}
+
+.livery-chip:hover {
+  background: rgba(11, 22, 32, 0.72);
+  border-color: rgba(246, 239, 224, 0.5);
+  box-shadow: none;
+}
+
+.livery-chip.is-selected {
+  background: rgba(11, 22, 32, 0.82);
+  border-color: rgba(246, 239, 224, 0.46);
+  border-bottom: 2px solid var(--ui-brass);
+  color: #fff6dc;
+  box-shadow: none;
+}
+
+.livery-swatch {
+  border-radius: 2px;
+}
+
+.keycap {
+  border-radius: 2px;
+  background: rgba(11, 22, 32, 0.58);
+  border: 1px solid rgba(246, 239, 224, 0.34);
+  border-bottom-width: 2px;
+  box-shadow: none;
+}
+
+.keycap.is-ink {
+  border-radius: 2px;
+  background: rgba(17, 31, 44, 0.08);
+  border: 1px solid rgba(17, 31, 44, 0.26);
+  border-bottom-width: 2px;
+  box-shadow: none;
+}
+
+/* ─── Crisp Aviation Logbook Modals (Pause / Crash / Victory) ────────────── */
+
+.vellum-panel {
+  border-radius: 4px;
+  background: var(--ui-paper);
+  background-image: none;
+  border: 1px solid rgba(17, 31, 44, 0.28);
+  box-shadow:
+    0 24px 60px rgba(6, 14, 24, 0.46),
+    inset 0 0 0 1px rgba(255, 252, 244, 0.8);
+}
+
+.vellum-panel::before {
+  inset: 7px;
+  border-radius: 2px;
+  border: 1px solid rgba(17, 31, 44, 0.14);
+}
+
+.vellum-panel::after {
+  display: none;
+}
+
+.panel-audio-btn {
+  border-radius: 3px;
+  background: transparent;
+  border: 1px solid rgba(17, 31, 44, 0.22);
+  color: var(--ui-ink);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.panel-audio-btn:hover {
+  background: rgba(17, 31, 44, 0.08);
+  border-color: var(--ui-ink);
+  color: var(--ui-ink);
+}
+
+.setting-toggle {
+  border-radius: 2px;
+  background: transparent;
+  border: 1px solid rgba(17, 31, 44, 0.24);
+  color: rgba(17, 31, 44, 0.72);
+  box-shadow: none;
+  padding: 0 10px;
+}
+
+.setting-toggle:hover {
+  background: rgba(17, 31, 44, 0.06);
+  border-color: var(--ui-ink);
+}
+
+.setting-toggle.is-active {
+  background: #142636;
+  color: #f4cf7a;
+  border-color: #142636;
+  box-shadow: none;
+}
+
+.setting-slider-wrap {
+  border-radius: 2px;
+  background: rgba(17, 31, 44, 0.05);
+  border: 1px solid rgba(17, 31, 44, 0.2);
+}
+
+.livery-picker.is-panel .livery-chip {
+  border-radius: 2px;
+  background: rgba(17, 31, 44, 0.04);
+  border: 1px solid rgba(17, 31, 44, 0.18);
+  border-bottom: 2px solid transparent;
+  color: var(--ui-ink);
+  box-shadow: none;
+}
+
+.livery-picker.is-panel .livery-chip.is-selected {
+  background: rgba(17, 31, 44, 0.08);
+  border-color: rgba(17, 31, 44, 0.36);
+  border-bottom: 2px solid var(--ui-terracotta);
+  color: var(--ui-ink-deep);
+  box-shadow: none;
+}
+
+.medal-emblem,
+.crash-badge {
+  border-radius: 2px;
+  box-shadow: none;
+  letter-spacing: 0.18em;
+}
+
+.stat-strip {
+  border-radius: 2px;
+  border-color: rgba(17, 31, 44, 0.18);
+}
+
+@media (max-width: 720px) {
+  .hud-sector-label {
+    font-size: 0.6rem;
+    letter-spacing: 0.14em;
+    padding: 0 0 3px;
+  }
+
+  .hud-sector-sub {
+    padding: 0;
+    border: none;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    gap: 5px 8px;
+  }
+
+  .hud-combat-badge {
+    padding: 0 0 0 8px;
+    border-left: 1px solid rgba(230, 188, 102, 0.45);
+    font-size: 0.56rem;
+  }
+
+  .hud-icon-btn {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 7px;
+  }
+}
+
 

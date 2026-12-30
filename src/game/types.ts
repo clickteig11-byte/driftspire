@@ -243,6 +243,9 @@ export interface HudSnapshot {
   lockY?: number;
   lockHpRatio?: number;
   incomingShot?: boolean;
+  throttle?: number;
+  isBraking?: boolean;
+  mouseSteer?: boolean;
 }
 
 export interface FlightInput {

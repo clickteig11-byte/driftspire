@@ -7,9 +7,10 @@ import {
   Crown,
   Film,
   Infinity as InfinityIcon,
+  MousePointer2,
   Play,
   RotateCcw,
-  Sparkles,
+  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ export interface OverlaysProps {
   onSelectLivery: (id: LiveryId) => void;
   onToggleMute: () => void;
   onToggleInvertY?: () => void;
+  onToggleMouseSteer?: () => void;
   onToggleBloom?: () => void;
   onVolumeChange?: (volume: number) => void;
   onCycleBiome?: () => void;
@@ -128,6 +130,7 @@ export function Overlays({
   onSelectLivery,
   onToggleMute,
   onToggleInvertY,
+  onToggleMouseSteer,
   onToggleBloom,
   onVolumeChange,
   onCycleBiome,
@@ -162,6 +165,7 @@ export function Overlays({
     };
 
   const invertY = Boolean(hud.invertY);
+  const mouseSteerEnabled = hud.mouseSteer ?? true;
   const bloomEnabled = hud.bloomEnabled ?? true;
   const rawVolume = typeof hud.volume === 'number' && Number.isFinite(hud.volume) ? hud.volume : 0.7;
   const volume = Math.max(0, Math.min(1, rawVolume));
@@ -200,14 +204,13 @@ export function Overlays({
           <div className="title-top-bar">
             {hud.bestScore > 0 ? (
               <div className="title-best-pill" aria-label={`Best score ${hud.bestScore}`}>
-                <Award size={14} strokeWidth={2.2} aria-hidden="true" />
+                <Award size={13} strokeWidth={2.1} aria-hidden="true" />
                 <span>BEST</span>
                 <strong>{hud.bestScore.toLocaleString('en-US')}</strong>
               </div>
             ) : (
               <div className="title-mode-badge">
-                <Sparkles size={12} strokeWidth={2.2} aria-hidden="true" />
-                <span>3 SECTORS · {hud.campaignTarget} GATES</span>
+                <span>{hud.campaignTarget} GATES · 3 SECTORS</span>
               </div>
             )}
 
@@ -240,26 +243,25 @@ export function Overlays({
 
           <div className="title-hero menu-hero-elevated">
             <div className="title-brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 64 64" width="38" height="38" fill="none">
-                <path d="M32 8L58 37L36 33L32 56L28 33L6 37L32 8Z" fill="#fbf6ec" />
-                <path d="M32 8L36 33L58 37L32 8Z" fill="#e8be63" />
-                <path d="M32 13L32 49" stroke="#cf5e37" strokeWidth="2.4" strokeLinecap="round" />
+              <svg viewBox="0 0 64 64" width="34" height="34" fill="none">
+                <path d="M32 8L58 37L36 33L32 56L28 33L6 37L32 8Z" fill="#f6efe0" />
+                <path d="M32 8L36 33L58 37L32 8Z" fill="#e6bc66" />
+                <path d="M32 13L32 49" stroke="#c85430" strokeWidth="2.4" strokeLinecap="round" />
               </svg>
-              <span className="title-eyebrow-text">
-                {useVideoBg ? 'SOLAR ARCHIPELAGO EDITION' : hud.biomeName.toUpperCase()}
-              </span>
+              {!useVideoBg && (
+                <span className="title-eyebrow-text">{hud.biomeName.toUpperCase()}</span>
+              )}
             </div>
 
             <h1 className="title-wordmark">DRIFTSPIRE</h1>
 
             <div className="title-rule" aria-hidden="true">
               <span className="title-rule-line is-leading" />
-              <span className="title-rule-gem" />
               <span className="title-rule-line" />
             </div>
 
             <p className="title-tagline">
-              Thread {hud.campaignTarget} ancient gates &amp; outfly brass sky-pirates from golden dawn to dusk.
+              Outfly the brass fleet across {hud.campaignTarget} sky gates.
             </p>
 
             <div className="title-actions title-cta-cluster">
@@ -290,11 +292,19 @@ export function Overlays({
           <div className="title-bottom-bar">
             <div className="title-keys" aria-label="Flight controls">
               <span className="key-hint">
-                <kbd className="keycap">WASD</kbd>
+                <kbd className="keycap">MOUSE</kbd>
                 <span>Steer</span>
               </span>
               <span className="key-hint">
-                <kbd className="keycap">SHIFT</kbd>
+                <kbd className="keycap">SCROLL / T</kbd>
+                <span>Throttle</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">LMB / J</kbd>
+                <span>Fire</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">RMB / SHIFT</kbd>
                 <span>Boost</span>
               </span>
               <span className="key-hint">
@@ -302,16 +312,8 @@ export function Overlays({
                 <span>Roll</span>
               </span>
               <span className="key-hint">
-                <kbd className="keycap">J / LMB</kbd>
-                <span>Fire</span>
-              </span>
-              <span className="key-hint">
                 <kbd className="keycap">V</kbd>
-                <span>Camera</span>
-              </span>
-              <span className="key-hint">
-                <kbd className="keycap">M</kbd>
-                <span>Audio</span>
+                <span>Cam</span>
               </span>
             </div>
 
@@ -496,6 +498,18 @@ export function Overlays({
               <button
                 type="button"
                 role="switch"
+                aria-checked={mouseSteerEnabled}
+                className={`setting-toggle${mouseSteerEnabled ? ' is-active' : ''}`}
+                onClick={onToggleMouseSteer ? handleAction(onToggleMouseSteer) : undefined}
+                title="Steer freely with mouse cursor (no hold required)"
+              >
+                <MousePointer2 size={12} strokeWidth={2.2} aria-hidden="true" />
+                <span>Mouse Aim</span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
                 aria-checked={invertY}
                 className={`setting-toggle${invertY ? ' is-active' : ''}`}
                 onClick={onToggleInvertY ? handleAction(onToggleInvertY) : undefined}
@@ -513,7 +527,7 @@ export function Overlays({
                 onClick={onToggleBloom ? handleAction(onToggleBloom) : undefined}
                 title="Toggle atmospheric sun bloom"
               >
-                <Sparkles size={12} strokeWidth={2.2} aria-hidden="true" />
+                <Sun size={12} strokeWidth={2.2} aria-hidden="true" />
                 <span>Bloom</span>
               </button>
 
@@ -550,24 +564,28 @@ export function Overlays({
 
             <div className="panel-keys">
               <span className="key-hint">
-                <kbd className="keycap is-ink">WASD</kbd>
+                <kbd className="keycap is-ink">MOUSE</kbd>
                 <span>Steer</span>
               </span>
               <span className="key-hint">
-                <kbd className="keycap is-ink">SHIFT</kbd>
+                <kbd className="keycap is-ink">SCROLL / T</kbd>
+                <span>Throttle</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap is-ink">LMB / J</kbd>
+                <span>Fire</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap is-ink">RMB / SHIFT</kbd>
                 <span>Boost</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap is-ink">CTRL</kbd>
+                <span>Brake</span>
               </span>
               <span className="key-hint">
                 <kbd className="keycap is-ink">Q/E</kbd>
                 <span>Roll</span>
-              </span>
-              <span className="key-hint">
-                <kbd className="keycap is-ink">J / LMB</kbd>
-                <span>Fire</span>
-              </span>
-              <span className="key-hint">
-                <kbd className="keycap is-ink">V</kbd>
-                <span>Cam</span>
               </span>
             </div>
           </div>

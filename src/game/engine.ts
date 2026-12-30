@@ -206,6 +206,26 @@ function writeStoredLivery(id: LiveryId): void {
   }
 }
 
+const STORAGE_MOUSE_STEER_KEY = 'driftspire_mouse_steer_v1';
+
+function readStoredMouseSteer(): boolean {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MOUSE_STEER_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // Ignore storage failures
+  }
+  return true;
+}
+
+function writeStoredMouseSteer(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_MOUSE_STEER_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 export class DriftspireEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -341,6 +361,13 @@ export class DriftspireEngine {
   private pointerOriginY = 0;
   private pointerSteerX = 0;
   private pointerSteerY = 0;
+  private mouseSteerEnabled = readStoredMouseSteer();
+  private mouseActive = false;
+  private mouseSteerX = 0;
+  private mouseSteerY = 0;
+  private mouseBoost = false;
+  private throttle = 0.55;
+  private isBraking = false;
   private stickEl: HTMLDivElement | null = null;
   private stickKnobEl: HTMLDivElement | null = null;
   private touchBoost = false;
@@ -367,6 +394,9 @@ export class DriftspireEngine {
   private readonly handlePointerDownBound: (e: PointerEvent) => void;
   private readonly handlePointerMoveBound: (e: PointerEvent) => void;
   private readonly handlePointerUpBound: (e: PointerEvent) => void;
+  private readonly handlePointerLeaveBound: () => void;
+  private readonly handleWheelBound: (e: WheelEvent) => void;
+  private readonly handleContextMenuBound: (e: MouseEvent) => void;
   private readonly handleBlurBound: () => void;
   private readonly handleVisibilityBound: () => void;
 
@@ -474,12 +504,21 @@ export class DriftspireEngine {
     this.handlePointerDownBound = (e) => this.onPointerDown(e);
     this.handlePointerMoveBound = (e) => this.onPointerMove(e);
     this.handlePointerUpBound = (e) => this.onPointerUp(e);
+    this.handlePointerLeaveBound = () => this.onPointerLeave();
+    this.handleWheelBound = (e) => this.onWheel(e);
+    this.handleContextMenuBound = (e) => this.onContextMenu(e);
     this.handleBlurBound = () => {
       this.keys.clear();
       this.activePointerId = null;
       this.pointerActive = false;
       this.pointerSteerX = 0;
       this.pointerSteerY = 0;
+      this.mouseActive = false;
+      this.mouseSteerX = 0;
+      this.mouseSteerY = 0;
+      this.mouseFire = false;
+      this.mouseBoost = false;
+      this.isBraking = false;
       if (this.stickEl) this.stickEl.classList.remove('is-active');
     };
     this.handleVisibilityBound = () => {
@@ -504,9 +543,12 @@ export class DriftspireEngine {
     window.addEventListener('keyup', this.handleKeyUpBound);
     window.addEventListener('blur', this.handleBlurBound);
     document.addEventListener('visibilitychange', this.handleVisibilityBound);
+    document.documentElement.addEventListener('pointerleave', this.handlePointerLeaveBound);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDownBound);
+    dom.addEventListener('wheel', this.handleWheelBound, { passive: false });
+    dom.addEventListener('contextmenu', this.handleContextMenuBound);
     window.addEventListener('pointermove', this.handlePointerMoveBound);
     window.addEventListener('pointerup', this.handlePointerUpBound);
     window.addEventListener('pointercancel', this.handlePointerUpBound);
@@ -547,6 +589,18 @@ export class DriftspireEngine {
         },
         setFire: (on: boolean) => {
           this.touchFire = on;
+        },
+        setThrottle: (value: number) => {
+          this.setThrottle(value);
+        },
+        setMouseSteer: (enabled: boolean) => {
+          this.mouseSteerEnabled = enabled;
+          if (!enabled) {
+            this.mouseActive = false;
+            this.mouseSteerX = 0;
+            this.mouseSteerY = 0;
+          }
+          this.emitHud();
         },
         forceWave: (sectorOverride?: number) => {
           const hasOverride =
@@ -609,6 +663,11 @@ export class DriftspireEngine {
             biomeId: this.biomeId,
             elapsedTime: this.flightElapsed,
             speed: Math.round(this.speed * 2.15),
+            throttle: this.throttle,
+            isBraking: this.isBraking,
+            bankAngle: this.bank,
+            reticleX: this.steerSmoothX,
+            reticleY: this.steerSmoothY,
             combo: this.combo,
             isBoosting: this.isBoosting,
             inThermal: this.inThermal,
@@ -678,6 +737,11 @@ export class DriftspireEngine {
     this.pointerActive = false;
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
+    this.mouseActive = false;
+    this.mouseSteerX = 0;
+    this.mouseSteerY = 0;
+    this.mouseBoost = false;
+    this.isBraking = false;
     this.touchBoost = false;
     this.touchFire = false;
     this.mouseFire = false;
@@ -703,6 +767,11 @@ export class DriftspireEngine {
     this.pointerActive = false;
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
+    this.mouseActive = false;
+    this.mouseSteerX = 0;
+    this.mouseSteerY = 0;
+    this.mouseBoost = false;
+    this.isBraking = false;
     this.touchBoost = false;
     this.touchFire = false;
     this.mouseFire = false;
@@ -736,6 +805,39 @@ export class DriftspireEngine {
     this.audio.unlock();
     this.audio.playUiClick();
     this.invertY = !this.invertY;
+    this.emitHud();
+  }
+
+  public toggleMouseSteer(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.mouseSteerEnabled = !this.mouseSteerEnabled;
+    writeStoredMouseSteer(this.mouseSteerEnabled);
+    if (!this.mouseSteerEnabled) {
+      this.mouseActive = false;
+      this.mouseSteerX = 0;
+      this.mouseSteerY = 0;
+    }
+    this.emitHud();
+  }
+
+  public setThrottle(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.throttle = clamp(value, 0, 1);
+    this.emitHud();
+  }
+
+  public cycleThrottle(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    // Three crisp detents: 20% Glide → 55% Cruise → 100% Full
+    if (this.throttle < 0.38) {
+      this.throttle = 0.55;
+    } else if (this.throttle < 0.82) {
+      this.throttle = 1.0;
+    } else {
+      this.throttle = 0.2;
+    }
     this.emitHud();
   }
 
@@ -826,9 +928,12 @@ export class DriftspireEngine {
     window.removeEventListener('keyup', this.handleKeyUpBound);
     window.removeEventListener('blur', this.handleBlurBound);
     document.removeEventListener('visibilitychange', this.handleVisibilityBound);
+    document.documentElement.removeEventListener('pointerleave', this.handlePointerLeaveBound);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDownBound);
+    dom.removeEventListener('wheel', this.handleWheelBound);
+    dom.removeEventListener('contextmenu', this.handleContextMenuBound);
     window.removeEventListener('pointermove', this.handlePointerMoveBound);
     window.removeEventListener('pointerup', this.handlePointerUpBound);
     window.removeEventListener('pointercancel', this.handlePointerUpBound);
@@ -899,6 +1004,9 @@ export class DriftspireEngine {
     this.incomingShot = false;
     this.touchFire = false;
     this.mouseFire = false;
+    this.mouseBoost = false;
+    this.throttle = 0.55;
+    this.isBraking = false;
     this.combat.reset();
     this.combat.setVisible(!isTitleAttract);
     this.combo = 1;
@@ -907,7 +1015,7 @@ export class DriftspireEngine {
 
     this.playerPos.set(0, 15, 22);
     this.prevPlayerPos.copy(this.playerPos);
-    this.speed = isTitleAttract ? 44 : WORLD_CONSTANTS.BASE_SPEED;
+    this.speed = isTitleAttract ? 44 : WORLD_CONSTANTS.MIN_SPEED + (84 - WORLD_CONSTANTS.MIN_SPEED) * this.throttle;
     this.yaw = 0;
     this.pitch = 0;
     this.bank = 0;
@@ -1134,6 +1242,21 @@ export class DriftspireEngine {
       return;
     }
 
+    if (code === 'KeyT') {
+      this.cycleThrottle();
+      return;
+    }
+
+    if (code === 'BracketLeft' || code === 'Minus') {
+      this.setThrottle(this.throttle - 0.12);
+      return;
+    }
+
+    if (code === 'BracketRight' || code === 'Equal') {
+      this.setThrottle(this.throttle + 0.12);
+      return;
+    }
+
     if (code === 'KeyQ') {
       this.pendingRollDir = 1; // left roll (+Z CCW looking down -Z)
     } else if (code === 'KeyE' || code === 'KeyC') {
@@ -1161,19 +1284,27 @@ export class DriftspireEngine {
 
   private onPointerDown(e: PointerEvent): void {
     if (this.phase !== 'playing') return;
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (this.activePointerId !== null) return; // keep steering finger dedicated during multi-touch!
     this.audio.unlock();
-    if (e.pointerType === 'mouse' && e.button === 0) {
-      this.mouseFire = true;
+
+    // Desktop mouse: LMB fires cannons, RMB boosts — steering follows cursor freely (no hold required!)
+    if (e.pointerType === 'mouse') {
+      if (e.button === 0) {
+        this.mouseFire = true;
+      } else if (e.button === 2) {
+        this.mouseBoost = true;
+      }
+      this.updateMouseSteer(e);
+      return;
     }
+
+    if (this.activePointerId !== null) return; // keep steering finger dedicated during multi-touch!
     this.activePointerId = e.pointerId;
     this.pointerActive = true;
     this.pointerOriginX = e.clientX;
     this.pointerOriginY = e.clientY;
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
-    if (this.stickEl && this.stickKnobEl && e.pointerType !== 'mouse') {
+    if (this.stickEl && this.stickKnobEl) {
       this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
       this.stickKnobEl.style.transform = 'translate(-50%, -50%)';
       this.stickEl.classList.add('is-active');
@@ -1181,14 +1312,28 @@ export class DriftspireEngine {
   }
 
   private onPointerMove(e: PointerEvent): void {
-    if (!this.pointerActive || this.phase !== 'playing') return;
-    if (this.activePointerId !== e.pointerId) return;
+    if (this.phase !== 'playing') return;
+    if (e.pointerType === 'mouse') {
+      if (this.mouseSteerEnabled) {
+        this.updateMouseSteer(e);
+      }
+      return;
+    }
+    if (!this.pointerActive || this.activePointerId !== e.pointerId) return;
     this.updatePointerSteer(e);
   }
 
   private onPointerUp(e: PointerEvent): void {
     if (e.pointerType === 'mouse') {
-      this.mouseFire = false;
+      if (e.button === 0) {
+        this.mouseFire = false;
+      } else if (e.button === 2) {
+        this.mouseBoost = false;
+      } else {
+        this.mouseFire = false;
+        this.mouseBoost = false;
+      }
+      return;
     }
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     this.activePointerId = null;
@@ -1198,6 +1343,52 @@ export class DriftspireEngine {
     if (this.stickEl) {
       this.stickEl.classList.remove('is-active');
     }
+  }
+
+  private onPointerLeave(): void {
+    this.mouseActive = false;
+    this.mouseSteerX = 0;
+    this.mouseSteerY = 0;
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (this.phase !== 'playing') return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.08 : -0.08;
+    this.setThrottle(this.throttle + delta);
+  }
+
+  private onContextMenu(e: MouseEvent): void {
+    if (this.phase === 'playing') {
+      e.preventDefault();
+    }
+  }
+
+  private updateMouseSteer(e: PointerEvent): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    // Map cursor relative to screen center, reaching full authority at ~86% of half-viewport
+    const rawX = ((e.clientX / w) - 0.5) * 2 / 0.86;
+    const rawY = ((e.clientY / h) - 0.5) * 2 / 0.86;
+    const dist = Math.hypot(rawX, rawY);
+    const deadzone = 0.065;
+
+    this.mouseActive = true;
+    if (dist <= deadzone) {
+      this.mouseSteerX = 0;
+      this.mouseSteerY = 0;
+      return;
+    }
+
+    const clampedDist = Math.min(dist, 1);
+    const magNorm = (clampedDist - deadzone) / (1 - deadzone);
+    // Progressive precision curve: calm micro-aim near center, snappy hard banks near edges
+    const curved = Math.pow(magNorm, 1.32);
+    const nx = rawX / Math.max(dist, 0.0001);
+    const ny = rawY / Math.max(dist, 0.0001);
+
+    this.mouseSteerX = clamp(nx * curved, -1, 1);
+    this.mouseSteerY = clamp(-ny * curved, -1, 1);
   }
 
   private updatePointerSteer(e: PointerEvent): void {
@@ -1231,7 +1422,7 @@ export class DriftspireEngine {
     }
   }
 
-  private readPlayerSteering(): { steerX: number; steerY: number; boost: boolean } {
+  private readPlayerSteering(): { steerX: number; steerY: number; boost: boolean; brake: boolean } {
     let sx = 0;
     let sy = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) sx -= 1;
@@ -1239,9 +1430,14 @@ export class DriftspireEngine {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) sy += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) sy -= 1;
 
-    if (sx === 0 && sy === 0 && this.pointerActive) {
-      sx = this.pointerSteerX;
-      sy = this.pointerSteerY;
+    if (sx === 0 && sy === 0) {
+      if (this.pointerActive) {
+        sx = this.pointerSteerX;
+        sy = this.pointerSteerY;
+      } else if (this.mouseSteerEnabled && this.mouseActive) {
+        sx = this.mouseSteerX;
+        sy = this.mouseSteerY;
+      }
     }
 
     if (this.invertY) {
@@ -1252,9 +1448,16 @@ export class DriftspireEngine {
       this.keys.has('ShiftLeft') ||
       this.keys.has('ShiftRight') ||
       this.keys.has('Space') ||
+      this.mouseBoost ||
       this.touchBoost;
 
-    return { steerX: clamp(sx, -1, 1), steerY: clamp(sy, -1, 1), boost };
+    const brake =
+      this.keys.has('ControlLeft') ||
+      this.keys.has('ControlRight') ||
+      this.keys.has('AltLeft') ||
+      this.keys.has('AltRight');
+
+    return { steerX: clamp(sx, -1, 1), steerY: clamp(sy, -1, 1), boost, brake };
   }
 
   private tick(timestamp: number): void {
@@ -1493,10 +1696,11 @@ export class DriftspireEngine {
         sy = clamp(sy - ceilWeight * 0.85, -0.92, 0.92);
       }
 
-      input = { steerX: sx, steerY: sy, boost: input.boost || this.touchBoost };
+      input = { steerX: sx, steerY: sy, boost: input.boost || this.touchBoost, brake: false };
     }
-    this.steerSmoothX = damp(this.steerSmoothX, input.steerX, 8.5, dt);
-    this.steerSmoothY = damp(this.steerSmoothY, input.steerY, 8.5, dt);
+    this.isBraking = input.brake;
+    this.steerSmoothX = damp(this.steerSmoothX, input.steerX, 13.0, dt);
+    this.steerSmoothY = damp(this.steerSmoothY, input.steerY, 13.0, dt);
 
     // Barrel roll state
     this.rollCooldownTimer = Math.max(0, this.rollCooldownTimer - dt);
@@ -1563,20 +1767,24 @@ export class DriftspireEngine {
       this.diveCharge = Math.max(0, this.diveCharge - dt * 0.42);
     }
 
-    // Smooth responsive yaw / pitch / bank flight model
-    const maxYaw = 0.72;
-    const maxPitch = 0.58;
+    // Smooth, crisp yaw / pitch / bank flight model
+    const maxYaw = 0.78;
+    const maxPitch = 0.62;
     const targetYaw = -this.steerSmoothX * maxYaw;
     const targetPitch = this.steerSmoothY * maxPitch;
-    const targetBank = -this.steerSmoothX * 0.88;
+    const targetBank = -this.steerSmoothX * 0.96;
 
-    this.yaw = damp(this.yaw, targetYaw, 5.2, dt);
-    this.pitch = damp(this.pitch, targetPitch, 5.2, dt);
-    this.bank = damp(this.bank, targetBank, 7.2, dt);
+    this.yaw = damp(this.yaw, targetYaw, 7.4, dt);
+    this.pitch = damp(this.pitch, targetPitch, 7.4, dt);
+    this.bank = damp(this.bank, targetBank, 9.6, dt);
 
-    // Diving accelerates, climbing sheds airspeed gracefully
+    // Real analog throttle (scroll / T / [ ]) + hold Ctrl/Alt airbrake + boost surge!
     const sectorSpeedBonus = Math.min(18, (this.sector - 1) * 3.8);
-    const cruiseTarget = WORLD_CONSTANTS.BASE_SPEED + sectorSpeedBonus;
+    const effectiveThrottle = this.isBraking ? 0.08 : this.throttle;
+    const cruiseTarget =
+      WORLD_CONSTANTS.MIN_SPEED +
+      (84 - WORLD_CONSTANTS.MIN_SPEED) * effectiveThrottle +
+      sectorSpeedBonus * 0.45;
     const energyTarget = this.isBoosting
       ? WORLD_CONSTANTS.BOOST_SPEED
       : cruiseTarget - Math.sin(this.pitch) * 26;
@@ -1584,7 +1792,7 @@ export class DriftspireEngine {
     this.speed = damp(
       this.speed,
       clamp(energyTarget, WORLD_CONSTANTS.MIN_SPEED, WORLD_CONSTANTS.BOOST_SPEED),
-      this.isBoosting ? 4.5 : 2.1,
+      this.isBoosting ? 4.8 : this.isBraking ? 4.2 : 3.0,
       dt,
     );
 
@@ -1949,6 +2157,11 @@ export class DriftspireEngine {
     this.keys.clear();
     this.activePointerId = null;
     this.pointerActive = false;
+    this.mouseActive = false;
+    this.mouseSteerX = 0;
+    this.mouseSteerY = 0;
+    this.mouseBoost = false;
+    this.isBraking = false;
     this.touchBoost = false;
     this.touchFire = false;
     this.mouseFire = false;
@@ -2240,6 +2453,12 @@ export class DriftspireEngine {
     this.pointerActive = false;
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
+    this.mouseActive = false;
+    this.mouseSteerX = 0;
+    this.mouseSteerY = 0;
+    this.mouseBoost = false;
+    this.mouseFire = false;
+    this.isBraking = false;
     this.touchBoost = false;
     if (this.stickEl) this.stickEl.classList.remove('is-active');
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -2494,6 +2713,9 @@ export class DriftspireEngine {
       lockY: this.lockY,
       lockHpRatio: this.lockHpRatio,
       incomingShot: this.incomingShot,
+      throttle: this.throttle,
+      isBraking: this.isBraking,
+      mouseSteer: this.mouseSteerEnabled,
     });
   }
 }

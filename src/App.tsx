@@ -62,6 +62,9 @@ const INITIAL_HUD: HudSnapshot = {
   lockY: 0.5,
   lockHpRatio: 0,
   incomingShot: false,
+  throttle: 0.55,
+  isBraking: false,
+  mouseSteer: true,
 };
 
 export default function App() {
@@ -96,7 +99,9 @@ export default function App() {
   const handleTouchRoll = useCallback((dir: number) => engineRef.current?.triggerTouchRoll(dir), []);
   const handleFireStart = useCallback(() => engineRef.current?.setTouchFire(true), []);
   const handleFireEnd = useCallback(() => engineRef.current?.setTouchFire(false), []);
+  const handleCycleThrottle = useCallback(() => engineRef.current?.cycleThrottle(), []);
   const handleToggleInvertY = useCallback(() => engineRef.current?.toggleInvertY(), []);
+  const handleToggleMouseSteer = useCallback(() => engineRef.current?.toggleMouseSteer(), []);
   const handleToggleBloom = useCallback(() => engineRef.current?.toggleBloom(), []);
   const handleVolumeChange = useCallback((v: number) => engineRef.current?.setVolume(v), []);
   const handleCycleBiome = useCallback(() => engineRef.current?.cycleBiome(), []);
@@ -113,6 +118,7 @@ export default function App() {
         onTouchRoll={handleTouchRoll}
         onFireStart={handleFireStart}
         onFireEnd={handleFireEnd}
+        onCycleThrottle={handleCycleThrottle}
       />
       <Overlays
         hud={hud}
@@ -125,6 +131,7 @@ export default function App() {
         onSelectLivery={handleSelectLivery}
         onToggleMute={handleToggleMute}
         onToggleInvertY={handleToggleInvertY}
+        onToggleMouseSteer={handleToggleMouseSteer}
         onToggleBloom={handleToggleBloom}
         onVolumeChange={handleVolumeChange}
         onCycleBiome={handleCycleBiome}
