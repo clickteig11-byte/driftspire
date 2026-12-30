@@ -1245,17 +1245,27 @@ function createArchSpandrelGeo(
   return geo;
 }
 
-/** Sculpted boulder shape for meadow rims & cliff ledges. */
+/** Sculpted boulder shape for meadow rims & cliff ledges (with warm limestone vertex colors!). */
 function createBoulderGeo(): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(1.0, 1);
   const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const cBottom = new THREE.Color('#8e7b66');
+  const cTop = new THREE.Color('#e6d4b8');
+  const tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
     const n = fbm3D(vx * 1.4, vy * 1.4, vz * 1.4, 2, 709);
     pos.setXYZ(i, vx * (1.15 + n * 0.28), vy * (0.68 + n * 0.22), vz * (1.0 + n * 0.25));
+    const h = clamp((vy + 1) * 0.5 + n * 0.12, 0, 1);
+    tmp.copy(cBottom).lerp(cTop, h);
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
   }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -1468,15 +1478,16 @@ void main() {
   float n3 = vnoise(centered * 24.0 + vec2(uTime * 0.2, -uTime * 0.35));
   float cloud = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
 
-  // Irregular noise-eroded radial envelope (NO rigid bullseye rings!)
-  float erodedR = r - (n1 - 0.5) * 0.32 - (n2 - 0.5) * 0.14;
-  float coreFade = smoothstep(0.06, 0.32, r);
-  float outerFade = 1.0 - smoothstep(0.46, 0.96, erodedR);
-  float foamBody = smoothstep(0.32, 0.78, cloud + (1.0 - smoothstep(0.25, 0.78, r)) * 0.36);
+  // Irregular noise-eroded radial envelope (NO rigid bullseye rings or hard square edges!)
+  float erodedR = r - (n1 - 0.5) * 0.26 - (n2 - 0.5) * 0.12;
+  float coreFade = smoothstep(0.04, 0.28, r);
+  float outerFade = 1.0 - smoothstep(0.28, 0.84, erodedR);
+  float safeEdge = 1.0 - smoothstep(0.76, 0.96, r);
+  float foamBody = smoothstep(0.28, 0.78, cloud + (1.0 - smoothstep(0.20, 0.74, r)) * 0.34);
 
-  vec3 col = mix(uAqua, uColor, smoothstep(0.25, 0.75, foamBody));
-  float alpha = coreFade * outerFade * foamBody * 0.68;
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.72));
+  vec3 col = mix(uAqua, uColor, smoothstep(0.25, 0.78, foamBody));
+  float alpha = coreFade * outerFade * safeEdge * foamBody * 0.62;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.66));
 }`,
     transparent: true,
     depthWrite: false,
@@ -2549,7 +2560,7 @@ export function createWorldGen(
     ];
     for (let p = 0; p < pathPts.length; p++) {
       const [px, pz, pyaw] = pathPts[p];
-      const step = new THREE.Mesh(shared.geos.unitCyl, shared.mats.limestoneStrata);
+      const step = new THREE.Mesh(shared.geos.unitCyl, shared.mats.marble);
       step.scale.set(randRange(rng, 1.15, 1.55), 0.1, randRange(rng, 0.9, 1.2));
       step.position.set(px, 0.31, pz);
       step.rotation.y = pyaw;
@@ -3709,10 +3720,10 @@ export function createWorldGen(
       // (NO overhanging rectangular block sticking out into empty air!)
       const cShape = new THREE.Shape();
       const innerTopX = px - side * (archThickness * 0.48);
-      const innerBotX = px + side * 4.4; // angles steeply outward INTO the limestone rock mass
-      const outerEmbedX = px + side * 9.8; // buried deep inside cliff plateau
+      const innerBotX = px + side * 6.4; // angles steeply outward INTO the limestone rock mass
+      const outerEmbedX = px + side * 12.8; // buried deep inside cliff plateau
       const cTopY = localCliffTopY + 0.4;
-      const cBotY = localCliffTopY - 8.2;
+      const cBotY = localCliffTopY - 12.2;
       if (side > 0) {
         cShape.moveTo(innerTopX, cTopY);
         cShape.lineTo(outerEmbedX, cTopY);

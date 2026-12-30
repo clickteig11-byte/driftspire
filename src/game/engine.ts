@@ -702,8 +702,8 @@ export class DriftspireEngine {
     this.fx.reset();
 
     if (isTitleAttract) {
-      this.camCurrentPos.set(-10, 20.6, 46.5);
-      this.camCurrentLook.set(-14.5, 17.2, -32);
+      this.camCurrentPos.set(-16.5, 21.2, 49.5);
+      this.camCurrentLook.set(-21.5, 17.6, -32);
     } else {
       this.camCurrentPos.set(0, 21.5, 41);
       this.camCurrentLook.set(0, 14.5, -45);
@@ -1603,14 +1603,14 @@ export class DriftspireEngine {
     );
 
     if (this.phase === 'title') {
-      // Sweeping heroic trailer angle: shift arch & glider cleanly to the RIGHT 62% so DRIFTSPIRE sits over open sky!
+      // Sweeping heroic trailer angle: arch & glider sit comfortably on the RIGHT with full sky clearance for DRIFTSPIRE!
       const sway = Math.sin(this.elapsed * 0.24);
       this.tmpCamTarget.set(
-        this.playerPos.x - 9.5 + sway * 3.8,
-        this.playerPos.y + 5.6 + Math.cos(this.elapsed * 0.31) * 1.1,
-        this.playerPos.z + 24.5,
+        this.playerPos.x - 16.5 + sway * 3.2,
+        this.playerPos.y + 6.2 + Math.cos(this.elapsed * 0.31) * 0.9,
+        this.playerPos.z + 27.5,
       );
-      this.tmpCamLook.set(this.playerPos.x - 13.5, this.playerPos.y + 2.2, this.playerPos.z - 52);
+      this.tmpCamLook.set(this.playerPos.x - 21.5, this.playerPos.y + 2.6, this.playerPos.z - 52);
       this.camCurrentPos.lerp(this.tmpCamTarget, 1 - Math.exp(-3.4 * dt));
       this.camCurrentLook.lerp(this.tmpCamLook, 1 - Math.exp(-4.5 * dt));
       this.camera.position.copy(this.camCurrentPos);

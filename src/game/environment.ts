@@ -1302,11 +1302,15 @@ function buildHorizonRingGeometry(
   }
 
   const smoothed = new Float32Array(radialSegments);
-  for (let i = 0; i < radialSegments; i++) {
-    const prev = profile[(i - 1 + radialSegments) % radialSegments];
-    const curr = profile[i];
-    const next = profile[(i + 1) % radialSegments];
-    smoothed[i] = prev * 0.22 + curr * 0.56 + next * 0.22;
+  const scratch = new Float32Array(profile);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < radialSegments; i++) {
+      const prev = scratch[(i - 1 + radialSegments) % radialSegments];
+      const curr = scratch[i];
+      const next = scratch[(i + 1) % radialSegments];
+      smoothed[i] = prev * 0.28 + curr * 0.44 + next * 0.28;
+    }
+    scratch.set(smoothed);
   }
 
   for (let i = 0; i <= radialSegments; i++) {
