@@ -2122,3 +2122,225 @@ body,
     transform: translateX(-50%) scale(0.76);
   }
 }
+
+/* ─── Cinematic Start Menu Video Layer & Campaign Victory Styles ────────── */
+
+.menu-video-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #142636;
+}
+
+.menu-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 1;
+  transform: scale(1.02);
+  transition: transform 1.2s var(--ease-out-expo);
+  filter: saturate(1.06) contrast(1.03);
+}
+
+.menu-bg-video.is-ready {
+  transform: scale(1);
+}
+
+.menu-video-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 72% 48%, rgba(12, 28, 44, 0.08) 0%, rgba(10, 24, 38, 0.44) 100%),
+    linear-gradient(
+      95deg,
+      rgba(10, 24, 38, 0.72) 0%,
+      rgba(12, 28, 44, 0.46) 44%,
+      rgba(12, 28, 44, 0.14) 76%,
+      rgba(12, 28, 44, 0.22) 100%
+    ),
+    linear-gradient(180deg, rgba(10, 24, 38, 0.32) 0%, transparent 24%, transparent 72%, rgba(10, 24, 38, 0.46) 100%);
+}
+
+.overlay-title {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+}
+
+.title-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.title-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 36, 54, 0.44);
+  border: 1px solid rgba(242, 207, 126, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f6e7c4;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+}
+
+.title-film-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 36, 54, 0.44);
+  border: 1px solid rgba(251, 246, 236, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ivory);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.title-film-btn:hover {
+  background: rgba(16, 36, 54, 0.68);
+  border-color: rgba(242, 207, 126, 0.62);
+  transform: translateY(-1px);
+}
+
+.menu-hero-elevated {
+  max-width: 560px;
+}
+
+.title-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  filter: drop-shadow(0 3px 10px rgba(10, 24, 38, 0.55));
+}
+
+.title-eyebrow-text {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: #f4d384;
+  text-shadow: 0 1px 4px rgba(10, 24, 38, 0.8);
+}
+
+.title-cta-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.title-play-btn {
+  min-width: 152px;
+}
+
+.btn-endless-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 36, 54, 0.44);
+  border: 1.5px solid rgba(251, 246, 236, 0.42);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ivory-pure);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  box-shadow: 0 8px 22px rgba(10, 24, 38, 0.28);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.btn-endless-pill:hover {
+  background: rgba(251, 246, 236, 0.2);
+  border-color: rgba(242, 207, 126, 0.85);
+  transform: translateY(-2px);
+}
+
+.hud-campaign-count {
+  color: #f7d98e;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.victory-panel {
+  border-color: rgba(214, 163, 66, 0.52);
+}
+
+.victory-emblem {
+  background: linear-gradient(135deg, #f2c85b, #d6932e);
+  color: #142636;
+  box-shadow: 0 6px 20px rgba(214, 163, 66, 0.42);
+}
+
+@media (max-width: 720px) {
+  .title-brand-mark {
+    justify-content: center;
+  }
+
+  .title-cta-cluster {
+    justify-content: center;
+  }
+
+  .menu-video-scrim {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(10, 24, 38, 0.42) 0%,
+        rgba(10, 24, 38, 0.58) 52%,
+        rgba(10, 24, 38, 0.72) 100%
+      );
+  }
+}
+
+@media (max-height: 600px) {
+  .victory-panel,
+  .crash-panel {
+    padding: 18px 24px;
+    gap: 10px;
+    max-width: min(600px, calc(100vw - 32px));
+  }
+
+  .victory-panel .crash-score,
+  .crash-panel .crash-score {
+    font-size: clamp(2rem, 7vh, 3rem);
+    line-height: 1;
+  }
+
+  .victory-panel .stat-strip,
+  .crash-panel .stat-strip {
+    padding: 8px 0;
+  }
+
+  .victory-panel .crash-actions,
+  .crash-panel .crash-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+}
+

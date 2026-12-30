@@ -72,6 +72,7 @@ import type {
   BiomeId,
   CalloutTone,
   CameraMode,
+  GameMode,
   GamePhase,
   HudCallout,
   HudSnapshot,
@@ -207,6 +208,9 @@ export class DriftspireEngine {
 
   // Game state
   private phase: GamePhase = 'title';
+  private mode: GameMode = 'campaign';
+  private flightElapsed = 0;
+  private victoryOrbitTime = 0;
   private livery: LiveryId = readStoredLivery();
   private cameraMode: CameraMode = 'chase';
   private biomeId: BiomeId = 'halcyon';
@@ -214,6 +218,9 @@ export class DriftspireEngine {
   private invertY = false;
   private bloomEnabled = true;
   private volume = 0.85;
+  private captureEnabled = false;
+  private showcaseAutopilot = false;
+  private readonly audioEvents: Array<{ t: number; type: string; arg?: number; biome?: string }> = [];
 
   // Telemetry & scoring
   private score = 0;
@@ -445,26 +452,126 @@ export class DriftspireEngine {
     window.addEventListener('pointerup', this.handlePointerUpBound);
     window.addEventListener('pointercancel', this.handlePointerUpBound);
 
+    // Optional deterministic capture hook strictly gated behind ?capture=1 URL flag
+    this.captureEnabled =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('capture') === '1';
+
+    if (this.captureEnabled) {
+      const api = {
+        start: (mode: GameMode = 'campaign', autopilot = true) => {
+          this.showcaseAutopilot = autopilot;
+          this.startGame(mode);
+        },
+        setAutopilot: (on: boolean) => {
+          this.showcaseAutopilot = on;
+        },
+        setCamera: (mode: CameraMode) => {
+          this.cameraMode = mode;
+          this.updateCamera(1.0);
+          this.emitHud();
+        },
+        setBiome: (biomeId: BiomeId) => {
+          this.biomeId = biomeId;
+          this.environment.snapToBiome(biomeId);
+          this.environment.refreshEnvironmentMap(this.renderer);
+          this.world.setBiomeTint(biomeId);
+          this.emitHud();
+        },
+        setBoost: (on: boolean) => {
+          this.touchBoost = on;
+        },
+        roll: (dir: number) => {
+          this.pendingRollDir = dir >= 0 ? 1 : -1;
+        },
+        setLivery: (id: LiveryId) => {
+          this.setLivery(id);
+        },
+        step: (dt: number, render = true) => {
+          const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+          this.elapsed += safeDt;
+          if (this.calloutTimer > 0) {
+            this.calloutTimer -= safeDt;
+            if (this.calloutTimer <= 0) this.activeCallout = null;
+          }
+          if (this.hitstopTimer > 0) {
+            this.hitstopTimer = Math.max(0, this.hitstopTimer - safeDt);
+            this.shakeIntensity = Math.max(0, this.shakeIntensity - safeDt * 1.4);
+            this.updateCamera(safeDt * 0.25);
+          } else if (this.phase === 'title') {
+            this.stepAutopilot(safeDt);
+          } else if (this.phase === 'playing') {
+            this.stepPlaying(safeDt);
+          } else if (this.phase === 'crashed') {
+            this.stepCrashed(safeDt);
+          } else if (this.phase === 'victory') {
+            this.stepVictory(safeDt);
+          }
+          if (render) {
+            this.renderFrame();
+            this.emitHud();
+          }
+          const drained = this.audioEvents.splice(0, this.audioEvents.length);
+          return {
+            phase: this.phase,
+            score: Math.floor(this.score),
+            ringsPassed: this.ringsPassed,
+            sector: this.sector,
+            biomeId: this.biomeId,
+            elapsedTime: this.flightElapsed,
+            speed: Math.round(this.speed * 2.15),
+            combo: this.combo,
+            isBoosting: this.isBoosting,
+            inThermal: this.inThermal,
+            cameraMode: this.cameraMode,
+            events: drained,
+          };
+        },
+      };
+      (window as unknown as Record<string, unknown>).__DRIFTSPIRE_CAPTURE__ = api;
+    }
+
     // Emit initial snapshot and launch loop
     this.emitHud();
     this.lastTimestamp = performance.now();
-    this.rafId = requestAnimationFrame((ts) => this.tick(ts));
+    if (!this.captureEnabled) {
+      this.rafId = requestAnimationFrame((ts) => this.tick(ts));
+    }
   }
 
-  public startGame(): void {
+  public startGame(mode: GameMode = 'campaign'): void {
     this.audio.unlock();
     this.audio.playStart();
+    this.mode = mode;
     this.phase = 'playing';
     this.photoFrozen = false;
     this.cameraMode = this.cameraMode === 'cinema' ? 'chase' : this.cameraMode;
-    this.world.reset(Math.floor(Math.random() * 99999) + 1);
+    this.world.reset(1337 + Math.floor(Math.random() * (this.captureEnabled ? 1 : 99999)));
     this.resetFlightState(false);
-    this.pushCallout('SECTOR I', BIOMES.halcyon.name, 'sector', 2.4);
+    this.audioEvents.push({ t: this.flightElapsed, type: 'start', biome: 'halcyon' });
+    this.pushCallout(
+      mode === 'campaign' ? 'SECTOR I' : 'ENDLESS SKY',
+      BIOMES.halcyon.name,
+      'sector',
+      2.4,
+    );
+    this.emitHud();
+  }
+
+  public continueEndless(): void {
+    if (this.phase !== 'victory') return;
+    this.audio.unlock();
+    this.audio.playStart();
+    this.mode = 'endless';
+    this.phase = 'playing';
+    this.photoFrozen = false;
+    this.cameraMode = 'chase';
+    this.pushCallout('ENDLESS SKY', 'KEEP FLYING', 'sector', 2.0);
     this.emitHud();
   }
 
   public restartGame(): void {
-    this.startGame();
+    this.startGame(this.mode);
   }
 
   public pauseGame(): void {
@@ -650,6 +757,9 @@ export class DriftspireEngine {
     this.audio.setBiome(this.biomeId);
 
     this.score = 0;
+    this.flightElapsed = 0;
+    this.victoryOrbitTime = 0;
+    this.audioEvents.length = 0;
     this.isNewBest = false;
     this.newBestAnnounced = false;
     this.distance = 0;
@@ -1056,6 +1166,8 @@ export class DriftspireEngine {
       this.stepPlaying(rawDt);
     } else if (this.phase === 'crashed') {
       this.stepCrashed(rawDt);
+    } else if (this.phase === 'victory') {
+      this.stepVictory(rawDt);
     }
 
     this.renderFrame();
@@ -1110,8 +1222,37 @@ export class DriftspireEngine {
 
   private stepPlaying(dt: number): void {
     this.prevPlayerPos.copy(this.playerPos);
+    this.flightElapsed += dt;
 
-    const input = this.readPlayerSteering();
+    let input = this.readPlayerSteering();
+    if (this.showcaseAutopilot) {
+      // Real-physics autopilot steering cleanly toward the next unpassed Ring Gate!
+      let nextRing = null;
+      for (const r of this.world.rings) {
+        if (!r.passed && r.pos.z < this.playerPos.z + 4) {
+          if (!nextRing || r.pos.z > nextRing.pos.z) {
+            nextRing = r;
+          }
+        }
+      }
+      if (nextRing) {
+        const dz = Math.max(12, this.playerPos.z - nextRing.pos.z);
+        const dx = nextRing.pos.x - this.playerPos.x;
+        const dy = nextRing.pos.y - this.playerPos.y;
+        const sx = clamp((dx / dz) * 1.9, -0.92, 0.92);
+        const sy = clamp((dy / dz) * 2.1, -0.78, 0.78);
+        input = { steerX: sx, steerY: sy, boost: input.boost || this.touchBoost };
+      } else {
+        this.world.sampleCorridorPoint(this.playerPos.z - 55, this.tmpVecA);
+        const dx = this.tmpVecA.x - this.playerPos.x;
+        const dy = this.tmpVecA.y - this.playerPos.y;
+        input = {
+          steerX: clamp(dx * 0.045, -0.7, 0.7),
+          steerY: clamp(dy * 0.055, -0.55, 0.55),
+          boost: input.boost || this.touchBoost,
+        };
+      }
+    }
     this.steerSmoothX = damp(this.steerSmoothX, input.steerX, 8.5, dt);
     this.steerSmoothY = damp(this.steerSmoothY, input.steerY, 8.5, dt);
 
@@ -1360,6 +1501,63 @@ export class DriftspireEngine {
     this.camera.lookAt(this.camCurrentLook);
   }
 
+  private stepVictory(dt: number): void {
+    this.victoryOrbitTime += dt;
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.4);
+
+    // Gentle triumphant soaring glide while camera circles in golden celebration
+    this.speed = damp(this.speed, 40, 2.0, dt);
+    this.bank = damp(this.bank, Math.sin(this.victoryOrbitTime * 0.6) * 0.25, 2.5, dt);
+    this.pitch = damp(this.pitch, 0.06, 2.5, dt);
+    this.forwardEuler.set(this.pitch, 0, 0, 'YXZ');
+    this.tmpForward.set(0, 0, -1).applyEuler(this.forwardEuler).normalize();
+    this.playerPos.addScaledVector(this.tmpForward, this.speed * dt);
+    this.aircraft.root.position.copy(this.playerPos);
+    this.aircraft.root.rotation.set(this.pitch, 0, this.bank, 'YXZ');
+
+    const speedRatio = clamp(
+      (this.speed - WORLD_CONSTANTS.MIN_SPEED) / (WORLD_CONSTANTS.BOOST_SPEED - WORLD_CONSTANTS.MIN_SPEED),
+      0,
+      1,
+    );
+    this.aircraft.update(dt, this.elapsed, 0, 0, speedRatio, false, false, 0.5);
+    this.world.update(dt, this.elapsed, this.playerPos.z);
+    this.environment.update(dt, this.elapsed, this.playerPos);
+    this.fx.update(dt, this.elapsed, this.playerPos, speedRatio, false, true);
+    this.audio.updateFlight(dt, false, 0.35, false, true, false);
+
+    const orbit = this.victoryOrbitTime * 0.42 + Math.PI * 0.72;
+    this.tmpCamTarget.set(
+      this.playerPos.x + Math.sin(orbit) * 14.8,
+      this.playerPos.y + 3.8 + Math.sin(orbit * 1.1) * 1.6,
+      this.playerPos.z + Math.cos(orbit) * 14.2,
+    );
+    this.camCurrentPos.lerp(this.tmpCamTarget, 1 - Math.exp(-3.8 * dt));
+    this.camCurrentLook.lerp(this.playerPos, 1 - Math.exp(-5.2 * dt));
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+  }
+
+  private triggerVictory(): void {
+    this.phase = 'victory';
+    this.victoryOrbitTime = 0;
+    this.showcaseAutopilot = false;
+    this.keys.clear();
+    this.activePointerId = null;
+    this.pointerActive = false;
+    this.touchBoost = false;
+    if (this.stickEl) this.stickEl.classList.remove('is-active');
+    this.addScore(5000);
+    this.audio.playSectorUp();
+    this.audioEvents.push({ t: this.flightElapsed, type: 'victory' });
+    this.fx.emitRingBurst(this.playerPos, '#ffe478');
+    this.pushCallout('SKY CROWNED!', 'ALL 12 GATES CLEARED', 'best', 3.2);
+    if (this.isNewBest) {
+      writeStoredBest(this.bestScore);
+    }
+    this.emitHud();
+  }
+
   private checkRings(): void {
     for (const ring of this.world.rings) {
       if (ring.passed) continue;
@@ -1393,7 +1591,18 @@ export class DriftspireEngine {
           this.shakeIntensity = Math.max(this.shakeIntensity, isBullseye ? 0.36 : 0.25);
 
           this.audio.playRing(this.combo);
+          this.audioEvents.push({
+            t: this.flightElapsed,
+            type: isBullseye ? 'bullseye' : 'ring',
+            arg: this.combo,
+          });
           this.fx.emitRingBurst(ring.pos, isBullseye ? '#ffe885' : BIOMES[this.biomeId].ringGlow);
+
+          // Beat the 3-sector campaign at 12 Ring Gates!
+          if (this.mode === 'campaign' && this.ringsPassed >= WORLD_CONSTANTS.CAMPAIGN_RINGS) {
+            this.triggerVictory();
+            return;
+          }
 
           // Check Sector progression!
           if (this.ringsPassed % WORLD_CONSTANTS.RINGS_PER_SECTOR === 0) {
@@ -1405,6 +1614,7 @@ export class DriftspireEngine {
             this.world.setBiomeTint(nextBiome);
             this.audio.setBiome(nextBiome);
             this.audio.playSectorUp();
+            this.audioEvents.push({ t: this.flightElapsed, type: 'sector', biome: nextBiome });
             this.addScore(1000);
             this.pushCallout(
               `SECTOR ${toRoman(this.sector)}`,
@@ -1447,6 +1657,7 @@ export class DriftspireEngine {
         const pts = 100 * this.combo;
         this.addScore(pts);
         this.audio.playShard(this.shardStreak);
+        this.audioEvents.push({ t: this.flightElapsed, type: 'shard', arg: this.shardStreak });
         this.fx.emitShardPickup(shard.pos);
       }
     }
@@ -1720,6 +1931,9 @@ export class DriftspireEngine {
 
     this.onHudUpdate({
       phase: this.phase,
+      mode: this.mode,
+      campaignTarget: WORLD_CONSTANTS.CAMPAIGN_RINGS,
+      elapsedTime: this.flightElapsed,
       score: Math.floor(this.score),
       bestScore: Math.floor(this.bestScore),
       isNewBest: this.isNewBest,

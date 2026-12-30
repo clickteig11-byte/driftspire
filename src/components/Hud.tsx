@@ -259,6 +259,14 @@ export function Hud({
             <span className="hud-sector-roman">SECTOR {hud.sectorRoman}</span>
             <span className="hud-sector-sep" aria-hidden="true" />
             <span>{hud.biomeName}</span>
+            {hud.mode === 'campaign' && (
+              <>
+                <span className="hud-sector-sep" aria-hidden="true" />
+                <span className="hud-campaign-count">
+                  {Math.min(hud.ringsPassed, hud.campaignTarget)}/{hud.campaignTarget}
+                </span>
+              </>
+            )}
           </div>
           <div
             className="hud-ring-dots"

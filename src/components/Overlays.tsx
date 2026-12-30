@@ -1,8 +1,12 @@
+import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import {
   ArrowUpDown,
   Award,
   ChevronRight,
+  Crown,
+  Film,
+  Infinity as InfinityIcon,
   Play,
   RotateCcw,
   Sparkles,
@@ -15,6 +19,8 @@ import type { BiomeId, HudSnapshot, LiveryId, MedalTier } from '../game/types';
 export interface OverlaysProps {
   hud: HudSnapshot;
   onStart: () => void;
+  onStartEndless?: () => void;
+  onContinueEndless?: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
@@ -39,6 +45,13 @@ const MEDAL_LABELS: Record<MedalTier, string> = {
   bronze: 'BRONZE',
   none: 'FIRST FLIGHT',
 };
+
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
 
 interface LiveryPickerProps {
   selected: LiveryId;
@@ -102,6 +115,8 @@ function LiveryPicker({
 export function Overlays({
   hud,
   onStart,
+  onStartEndless,
+  onContinueEndless,
   onResume,
   onRestart,
   onReturnTitle,
@@ -112,6 +127,25 @@ export function Overlays({
   onVolumeChange,
   onCycleBiome,
 }: OverlaysProps): React.JSX.Element | null {
+  const [useVideoBg, setUseVideoBg] = useState(true);
+  const [videoReady, setVideoReady] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || hud.phase !== 'title' || !useVideoBg) return;
+    el.defaultMuted = true;
+    el.muted = true;
+    el.setAttribute('muted', '');
+    el.setAttribute('playsinline', '');
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        // Autoplay blocked — poster remains cleanly visible until interaction.
+      });
+    }
+  }, [hud.phase, useVideoBg]);
+
   if (hud.phase === 'playing') {
     return null;
   }
@@ -129,38 +163,83 @@ export function Overlays({
   const displayVolumePct = Math.round((hud.muted ? 0 : volume) * 100);
   const biomeShortLabel = BIOME_SHORT_LABELS[hud.biomeId] ?? hud.biomeName;
 
-  /* ─── 1. Title Overlay (Asymmetric Poetic Framing over Live Sky) ───────── */
+  /* ─── 1. Title Overlay (Cinematic Looping Gameplay Film + Live 3D Toggle) ─ */
   if (hud.phase === 'title') {
     return (
       <div className="overlay-root">
+        {useVideoBg && (
+          <div className="menu-video-layer" aria-hidden="true">
+            <video
+              ref={videoRef}
+              className={`menu-bg-video${videoReady ? ' is-ready' : ''}`}
+              src="/menu-bg.mp4"
+              poster="/menu-poster.jpg"
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              onLoadedData={() => setVideoReady(true)}
+              onCanPlay={() => setVideoReady(true)}
+              onPlaying={() => setVideoReady(true)}
+              onError={() => setUseVideoBg(false)}
+            />
+            <div className="menu-video-scrim" />
+          </div>
+        )}
+
         <section className="overlay-title" aria-label="DRIFTSPIRE title screen">
           <div className="title-top-bar">
-            {hud.bestScore > 0 && (
+            {hud.bestScore > 0 ? (
               <div className="title-best-pill" aria-label={`Best score ${hud.bestScore}`}>
                 <Award size={14} strokeWidth={2.2} aria-hidden="true" />
                 <span>BEST</span>
                 <strong>{hud.bestScore.toLocaleString('en-US')}</strong>
               </div>
+            ) : (
+              <div className="title-mode-badge">
+                <Sparkles size={12} strokeWidth={2.2} aria-hidden="true" />
+                <span>3 SECTORS · 12 GATES</span>
+              </div>
             )}
 
-            <button
-              type="button"
-              className="hud-icon-btn title-mute-btn"
-              onClick={handleAction(onToggleMute)}
-              title={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-              aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-            >
-              {hud.muted ? (
-                <VolumeX size={16} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
-              )}
-            </button>
+            <div className="title-top-actions">
+              <button
+                type="button"
+                className="title-film-btn"
+                onClick={handleAction(() => setUseVideoBg((prev) => !prev))}
+                title={useVideoBg ? 'Switch to live 3D canvas' : 'Switch to gameplay film backdrop'}
+              >
+                <Film size={13} strokeWidth={2} aria-hidden="true" />
+                <span>{useVideoBg ? 'FILM' : 'LIVE 3D'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="hud-icon-btn title-mute-btn"
+                onClick={handleAction(onToggleMute)}
+                title={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+              >
+                {hud.muted ? (
+                  <VolumeX size={16} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <div className="title-hero">
-            <div className="title-eyebrow">
-              <span>{hud.biomeName}</span>
+          <div className="title-hero menu-hero-elevated">
+            <div className="title-brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="38" height="38" fill="none">
+                <path d="M32 8L58 37L36 33L32 56L28 33L6 37L32 8Z" fill="#fbf6ec" />
+                <path d="M32 8L36 33L58 37L32 8Z" fill="#e8be63" />
+                <path d="M32 13L32 49" stroke="#cf5e37" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
+              <span className="title-eyebrow-text">
+                {useVideoBg ? 'SOLAR ARCHIPELAGO EDITION' : hud.biomeName.toUpperCase()}
+              </span>
             </div>
 
             <h1 className="title-wordmark">DRIFTSPIRE</h1>
@@ -171,17 +250,30 @@ export function Overlays({
               <span className="title-rule-line" />
             </div>
 
-            <p className="title-tagline">Glide the sunlit archipelago</p>
+            <p className="title-tagline">
+              Thread all 12 ancient gates from golden dawn to twilight dusk.
+            </p>
 
-            <div className="title-actions">
+            <div className="title-actions title-cta-cluster">
               <button
                 type="button"
-                className="btn-primary"
+                className="btn-primary title-play-btn"
                 onClick={handleAction(onStart)}
               >
                 <Play size={17} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                <span>FLY</span>
+                <span>PLAY</span>
               </button>
+
+              {onStartEndless && (
+                <button
+                  type="button"
+                  className="btn-endless-pill"
+                  onClick={handleAction(onStartEndless)}
+                >
+                  <InfinityIcon size={15} strokeWidth={2.2} aria-hidden="true" />
+                  <span>ENDLESS</span>
+                </button>
+              )}
             </div>
 
             <LiveryPicker selected={hud.livery} onSelect={onSelectLivery} variant="sky" />
@@ -211,33 +303,120 @@ export function Overlays({
               </span>
             </div>
 
-            <button
-              type="button"
-              className="title-biome-pill"
-              onClick={onCycleBiome ? handleAction(onCycleBiome) : undefined}
-              title={`Preview sky mood: ${hud.biomeName} (B)`}
-              aria-label={`Preview biome mood, currently ${biomeShortLabel}. Press B to cycle.`}
-            >
-              <span className="title-biome-dots" aria-hidden="true">
-                {BIOME_ORDER.map((id) => {
-                  const p = BIOMES[id];
-                  const active = id === hud.biomeId;
-                  return (
-                    <span
-                      key={id}
-                      className={`title-biome-dot${active ? ' is-active' : ''}`}
-                      style={{
-                        background: `linear-gradient(135deg, ${p.skyHorizon}, ${p.oceanShallow})`,
-                      }}
-                    />
-                  );
-                })}
-              </span>
-              <span className="title-biome-name">{biomeShortLabel}</span>
-              <kbd className="keycap title-biome-key">B</kbd>
-            </button>
+            {!useVideoBg && (
+              <button
+                type="button"
+                className="title-biome-pill"
+                onClick={onCycleBiome ? handleAction(onCycleBiome) : undefined}
+                title={`Preview sky mood: ${hud.biomeName} (B)`}
+                aria-label={`Preview biome mood, currently ${biomeShortLabel}. Press B to cycle.`}
+              >
+                <span className="title-biome-dots" aria-hidden="true">
+                  {BIOME_ORDER.map((id) => {
+                    const p = BIOMES[id];
+                    const active = id === hud.biomeId;
+                    return (
+                      <span
+                        key={id}
+                        className={`title-biome-dot${active ? ' is-active' : ''}`}
+                        style={{
+                          background: `linear-gradient(135deg, ${p.skyHorizon}, ${p.oceanShallow})`,
+                        }}
+                      />
+                    );
+                  })}
+                </span>
+                <span className="title-biome-name">{biomeShortLabel}</span>
+                <kbd className="keycap title-biome-key">B</kbd>
+              </button>
+            )}
           </div>
         </section>
+      </div>
+    );
+  }
+
+  /* ─── 1b. Victory Overlay (Beat All 3 Sectors / 12 Gates!) ──────────────── */
+  if (hud.phase === 'victory') {
+    return (
+      <div className="overlay-root">
+        <div className="overlay-modal" role="dialog" aria-modal="true" aria-labelledby="victory-heading">
+          <div className="vellum-panel crash-panel victory-panel">
+            <div className="medal-emblem tier-ace victory-emblem">
+              <Crown size={16} strokeWidth={2.3} aria-hidden="true" />
+              <span>SKY CROWNED</span>
+            </div>
+
+            <p id="victory-heading" className="crash-reason">
+              All 3 sectors &amp; {hud.campaignTarget} gates conquered in {formatClock(hud.elapsedTime)}
+            </p>
+
+            <div className="crash-score-wrap">
+              <div className="crash-score">{hud.score.toLocaleString('en-US')}</div>
+              {hud.isNewBest ? (
+                <span className="new-best-ribbon">NEW RECORD</span>
+              ) : (
+                <span className="crash-best-note">
+                  BEST {hud.bestScore.toLocaleString('en-US')}
+                </span>
+              )}
+            </div>
+
+            <div className="stat-strip" aria-label="Campaign telemetry">
+              <div className="stat-cell">
+                <span className="stat-value">{formatClock(hud.elapsedTime)}</span>
+                <span className="stat-label">Time</span>
+              </div>
+              <div className="stat-cell">
+                <span className="stat-value">
+                  {hud.ringsPassed}/{hud.campaignTarget}
+                </span>
+                <span className="stat-label">Gates</span>
+              </div>
+              <div className="stat-cell">
+                <span className="stat-value">{hud.bullseyes}</span>
+                <span className="stat-label">{hud.bullseyes === 1 ? 'Bullseye' : 'Bullseyes'}</span>
+              </div>
+              <div className="stat-cell">
+                <span className="stat-value">{hud.grazes}</span>
+                <span className="stat-label">{hud.grazes === 1 ? 'Graze' : 'Grazes'}</span>
+              </div>
+              <div className="stat-cell">
+                <span className="stat-value">{hud.shardsCollected}</span>
+                <span className="stat-label">{hud.shardsCollected === 1 ? 'Shard' : 'Shards'}</span>
+              </div>
+            </div>
+
+            {hud.badges.length > 0 && (
+              <div className="crash-badges" aria-label="Earned flight badges">
+                {hud.badges.map((badge) => (
+                  <span key={badge} className="crash-badge">
+                    {badge}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="crash-actions">
+              {onContinueEndless && (
+                <button type="button" className="btn-primary" onClick={handleAction(onContinueEndless)}>
+                  <InfinityIcon size={16} strokeWidth={2.3} aria-hidden="true" />
+                  <span>KEEP FLYING</span>
+                </button>
+              )}
+
+              <button type="button" className="btn-secondary" onClick={handleAction(onRestart)}>
+                <RotateCcw size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>Play Again</span>
+              </button>
+
+              <button type="button" className="btn-ghost" onClick={handleAction(onReturnTitle)}>
+                <span>Menu</span>
+                <ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }

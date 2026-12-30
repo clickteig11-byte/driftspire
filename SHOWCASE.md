@@ -3,7 +3,18 @@
 > A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR + Sobel normal maps**, **PMREM sky IBL**, **multi-touch mobile controls**, and zero-dependency **Web Audio synthesis**.
 
 - **Play Live on Vercel:** [https://driftspire.vercel.app](https://driftspire.vercel.app)
+- **Full Campaign Playthrough MP4 (`1280×720`, `24fps`, stereo AAC):** [docs/DRIFTSPIRE-Full-Playthrough.mp4](docs/DRIFTSPIRE-Full-Playthrough.mp4) (`26.8s`, 12/12 gates, `304,470` pts, `SKY CROWNED`)
 - **GitHub Repository:** [https://github.com/clickteig11-byte/driftspire](https://github.com/clickteig11-byte/driftspire)
+
+---
+
+## Redesigned Video-Backed Start Menu
+
+Looping muted gameplay film (`public/menu-bg.mp4`, `960×540`, `19.5s`, `3.0 MB`) spanning all three biomes behind the asymmetric **Fraunces** editorial hero, with a live `FILM / LIVE 3D` toggle, **PLAY** (3-sector / 12-gate campaign), and **ENDLESS** CTA cluster.
+
+![Redesigned desktop Start Menu with looping gameplay video](docs/screenshots/09-menu-video.png)
+
+![Redesigned mobile portrait Start Menu with looping gameplay video](docs/screenshots/10-menu-video-mobile.png)
 
 ---
 

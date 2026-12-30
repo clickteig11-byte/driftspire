@@ -2,7 +2,9 @@
 
 A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR + Sobel normal maps**, **PMREM sky IBL**, **multi-touch mobile controls**, and zero-dependency **Web Audio synthesis**.
 
-**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Full Showcase & All 8 Screenshots](SHOWCASE.md)**
+**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Watch Full Playthrough MP4](docs/DRIFTSPIRE-Full-Playthrough.mp4)** · **[Full Showcase & Screenshots](SHOWCASE.md)**
+
+![DRIFTSPIRE redesigned Start Menu with looping gameplay video](docs/screenshots/09-menu-video.png)
 
 ![DRIFTSPIRE Vermilion Dusk village with glowing amber windows and antique gold rings](docs/screenshots/06-vermilion-dusk-village.png)
 
@@ -10,6 +12,8 @@ A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **Rea
 
 ## Highlights
 
+- **Video-Backed Start Menu & 12-Gate Campaign Victory**: Redesigned editorial Start Menu plays a muted looping flight film (`public/menu-bg.mp4`) spanning all 3 biomes with a `FILM / LIVE 3D` toggle, brass glider emblem, and **PLAY** (3-Sector / 12-Gate Campaign → `SKY CROWNED` Victory) + **ENDLESS** modes.
+- **Full Playthrough Film Included**: Watch the real 12-gate victory run (`docs/DRIFTSPIRE-Full-Playthrough.mp4`, `1280×720`, `24fps`, H.264 + synced stereo procedural soundtrack).
 - **Single Linear HDR Pipeline & Live Sky IBL**: `HalfFloatType` `EffectComposer` + restrained `UnrealBloomPass` + split-tone film grade + `OutputPass` (ACES Filmic once!) + `PMREMGenerator` sky reflections with a warm frontal champagne-gold bounce lobe.
 - **Handcrafted World (Zero External 3D Assets)**: Multi-tier karst islands, world-space triplanar limestone/marble/meadow shading, warm travertine triumphal arch with sunburst keystone & anchored garlands, cascading cliff waterfalls into billowing splash foam, Mediterranean terracotta villages with glowing dusk windows & chimney smoke, rim-anchored ivy, organic foliage, and 58 animated soaring seabirds/gulls.
 - **3 Shifting Biomes**: *Halcyon Reach* (Golden Dawn) → *Saffron Archipelago* (Cobalt Noon) → *Vermilion Spire* (Coral Dusk).

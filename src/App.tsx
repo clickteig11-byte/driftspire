@@ -6,6 +6,9 @@ import { Overlays } from './components/Overlays.tsx';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
+  mode: 'campaign',
+  campaignTarget: 12,
+  elapsedTime: 0,
   score: 0,
   bestScore: 0,
   isNewBest: false,
@@ -68,7 +71,9 @@ export default function App() {
     };
   }, []);
 
-  const handleStart = useCallback(() => engineRef.current?.startGame(), []);
+  const handleStart = useCallback(() => engineRef.current?.startGame('campaign'), []);
+  const handleStartEndless = useCallback(() => engineRef.current?.startGame('endless'), []);
+  const handleContinueEndless = useCallback(() => engineRef.current?.continueEndless(), []);
   const handleResume = useCallback(() => engineRef.current?.resumeGame(), []);
   const handleRestart = useCallback(() => engineRef.current?.restartGame(), []);
   const handleReturnTitle = useCallback(() => engineRef.current?.returnToTitle(), []);
@@ -97,6 +102,8 @@ export default function App() {
       <Overlays
         hud={hud}
         onStart={handleStart}
+        onStartEndless={handleStartEndless}
+        onContinueEndless={handleContinueEndless}
         onResume={handleResume}
         onRestart={handleRestart}
         onReturnTitle={handleReturnTitle}

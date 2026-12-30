@@ -1,4 +1,6 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'crashed';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'crashed' | 'victory';
+
+export type GameMode = 'campaign' | 'endless';
 
 export type CameraMode = 'chase' | 'close' | 'cinema';
 
@@ -179,6 +181,9 @@ export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold' | 'ace';
 
 export interface HudSnapshot {
   phase: GamePhase;
+  mode: GameMode;
+  campaignTarget: number;
+  elapsedTime: number;
   score: number;
   bestScore: number;
   isNewBest: boolean;
@@ -246,5 +251,6 @@ export const WORLD_CONSTANTS = {
   PLAYER_RADIUS: 1.9,
   GRAZE_MARGIN: 6.2,
   RINGS_PER_SECTOR: 4,
+  CAMPAIGN_RINGS: 12,
   COMBO_DURATION: 5.5,
 } as const;
