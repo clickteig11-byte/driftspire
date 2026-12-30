@@ -7,7 +7,7 @@ import { Overlays } from './components/Overlays.tsx';
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   mode: 'campaign',
-  campaignTarget: 12,
+  campaignTarget: 18,
   elapsedTime: 0,
   score: 0,
   bestScore: 0,
@@ -51,6 +51,17 @@ const INITIAL_HUD: HudSnapshot = {
   badges: [],
   callout: null,
   fps: 60,
+  hull: 3,
+  maxHull: 3,
+  kills: 0,
+  wave: 0,
+  enemiesAlive: 0,
+  isFiring: false,
+  lockActive: false,
+  lockX: 0.5,
+  lockY: 0.5,
+  lockHpRatio: 0,
+  incomingShot: false,
 };
 
 export default function App() {
@@ -83,6 +94,8 @@ export default function App() {
   const handleSelectLivery = useCallback((id: LiveryId) => engineRef.current?.setLivery(id), []);
   const handleTouchBoost = useCallback((active: boolean) => engineRef.current?.setTouchBoost(active), []);
   const handleTouchRoll = useCallback((dir: number) => engineRef.current?.triggerTouchRoll(dir), []);
+  const handleFireStart = useCallback(() => engineRef.current?.setTouchFire(true), []);
+  const handleFireEnd = useCallback(() => engineRef.current?.setTouchFire(false), []);
   const handleToggleInvertY = useCallback(() => engineRef.current?.toggleInvertY(), []);
   const handleToggleBloom = useCallback(() => engineRef.current?.toggleBloom(), []);
   const handleVolumeChange = useCallback((v: number) => engineRef.current?.setVolume(v), []);
@@ -98,6 +111,8 @@ export default function App() {
         onCycleCamera={handleCycleCamera}
         onTouchBoost={handleTouchBoost}
         onTouchRoll={handleTouchRoll}
+        onFireStart={handleFireStart}
+        onFireEnd={handleFireEnd}
       />
       <Overlays
         hud={hud}

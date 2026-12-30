@@ -16,6 +16,11 @@ import {
 import { BIOME_ORDER, BIOMES, LIVERIES, LIVERY_ORDER } from '../game/types';
 import type { BiomeId, HudSnapshot, LiveryId, MedalTier } from '../game/types';
 
+type HudExtended = HudSnapshot & {
+  kills?: number;
+  wave?: number;
+};
+
 export interface OverlaysProps {
   hud: HudSnapshot;
   onStart: () => void;
@@ -66,7 +71,7 @@ function LiveryPicker({
 }: LiveryPickerProps): React.JSX.Element {
   return (
     <div
-      className={`livery-picker${variant === 'panel' ? ' is-panel' : ''}`}
+      className={`livery-picker ${variant === 'panel' ? 'is-panel' : 'is-sky'}`}
       role="radiogroup"
       aria-label="Glider livery"
     >
@@ -162,6 +167,9 @@ export function Overlays({
   const volume = Math.max(0, Math.min(1, rawVolume));
   const displayVolumePct = Math.round((hud.muted ? 0 : volume) * 100);
   const biomeShortLabel = BIOME_SHORT_LABELS[hud.biomeId] ?? hud.biomeName;
+  const hudExt = hud as HudExtended;
+  const kills = Math.max(0, Math.round(hudExt.kills ?? 0));
+  const wave = Math.max(0, Math.round(hudExt.wave ?? 0));
 
   /* ─── 1. Title Overlay (Cinematic Looping Gameplay Film + Live 3D Toggle) ─ */
   if (hud.phase === 'title') {
@@ -199,7 +207,7 @@ export function Overlays({
             ) : (
               <div className="title-mode-badge">
                 <Sparkles size={12} strokeWidth={2.2} aria-hidden="true" />
-                <span>3 SECTORS · 12 GATES</span>
+                <span>3 SECTORS · {hud.campaignTarget} GATES</span>
               </div>
             )}
 
@@ -251,7 +259,7 @@ export function Overlays({
             </div>
 
             <p className="title-tagline">
-              Thread all 12 ancient gates from golden dawn to twilight dusk.
+              Thread {hud.campaignTarget} ancient gates &amp; outfly brass sky-pirates from golden dawn to dusk.
             </p>
 
             <div className="title-actions title-cta-cluster">
@@ -292,6 +300,10 @@ export function Overlays({
               <span className="key-hint">
                 <kbd className="keycap">Q / E</kbd>
                 <span>Roll</span>
+              </span>
+              <span className="key-hint">
+                <kbd className="keycap">J / LMB</kbd>
+                <span>Fire</span>
               </span>
               <span className="key-hint">
                 <kbd className="keycap">V</kbd>
@@ -336,7 +348,7 @@ export function Overlays({
     );
   }
 
-  /* ─── 1b. Victory Overlay (Beat All 3 Sectors / 12 Gates!) ──────────────── */
+  /* ─── 1b. Victory Overlay (Beat All 3 Sectors / hud.campaignTarget Gates!) ─ */
   if (hud.phase === 'victory') {
     return (
       <div className="overlay-root">
@@ -349,6 +361,7 @@ export function Overlays({
 
             <p id="victory-heading" className="crash-reason">
               All 3 sectors &amp; {hud.campaignTarget} gates conquered in {formatClock(hud.elapsedTime)}
+              {wave > 0 ? ` · Wave ${wave}` : ''}
             </p>
 
             <div className="crash-score-wrap">
@@ -384,6 +397,10 @@ export function Overlays({
               <div className="stat-cell">
                 <span className="stat-value">{hud.shardsCollected}</span>
                 <span className="stat-label">{hud.shardsCollected === 1 ? 'Shard' : 'Shards'}</span>
+              </div>
+              <div className="stat-cell">
+                <span className="stat-value">{kills}</span>
+                <span className="stat-label">{kills === 1 ? 'KO' : 'KOs'}</span>
               </div>
             </div>
 
@@ -466,8 +483,7 @@ export function Overlays({
 
             <button
               type="button"
-              className="btn-ghost"
-              style={{ marginTop: 10 }}
+              className="btn-ghost pause-title-btn"
               onClick={handleAction(onReturnTitle)}
             >
               <span>Title</span>
@@ -546,6 +562,10 @@ export function Overlays({
                 <span>Roll</span>
               </span>
               <span className="key-hint">
+                <kbd className="keycap is-ink">J / LMB</kbd>
+                <span>Fire</span>
+              </span>
+              <span className="key-hint">
                 <kbd className="keycap is-ink">V</kbd>
                 <span>Cam</span>
               </span>
@@ -582,9 +602,11 @@ export function Overlays({
             <span>{medalLabel}</span>
           </div>
 
-          {hud.crashReason && (
+          {(hud.crashReason || wave > 0) && (
             <p id="crash-heading" className="crash-reason">
               {hud.crashReason}
+              {hud.crashReason && wave > 0 ? ' · ' : ''}
+              {wave > 0 ? `Wave ${wave}` : ''}
             </p>
           )}
 
@@ -617,6 +639,10 @@ export function Overlays({
               <span className="stat-label">{hud.shardsCollected === 1 ? 'Shard' : 'Shards'}</span>
             </div>
             <div className="stat-cell">
+              <span className="stat-value">{kills}</span>
+              <span className="stat-label">{kills === 1 ? 'KO' : 'KOs'}</span>
+            </div>
+            <div className="stat-cell">
               <span className="stat-value">{hud.sectorRoman}</span>
               <span className="stat-label">Sector</span>
             </div>
@@ -632,7 +658,7 @@ export function Overlays({
             </div>
           )}
 
-          <div className="panel-livery-wrap" style={{ marginBottom: 22 }}>
+          <div className="panel-livery-wrap">
             <span className="panel-section-label">Select Livery</span>
             <LiveryPicker selected={hud.livery} onSelect={onSelectLivery} variant="panel" />
           </div>

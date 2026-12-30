@@ -319,20 +319,23 @@ function generateLimestoneSet(): {
   const aData = aImg.data;
   const bData = bImg.data;
 
-  // Seamless periodic fields biased toward broad painterly mineral washes
+  // Seamless periodic fields biased toward sculpted horizontal sedimentary strata & subtle weathering
   const macroWash = buildPeriodicFbm(size, size, 3, 3, 3, 0.54, 1103);
   const warpField = buildPeriodicFbm(size, size, 4, 5, 2, 0.5, 2207);
-  const bedField = buildPeriodicFbm(size, size, 3, 9, 3, 0.5, 3313);
+  const bedField = buildPeriodicFbm(size, size, 3, 11, 3, 0.52, 3313);
+  const strataFine = buildPeriodicFbm(size, size, 2, 20, 3, 0.52, 7717);
+  const weatherStreak = buildPeriodicFbm(size, size, 12, 3, 2, 0.5, 8821);
   const roseMottle = buildPeriodicFbm(size, size, 5, 4, 2, 0.52, 4409);
   const detailGrain = buildPeriodicFbm(size, size, 16, 16, 2, 0.5, 5507);
-  const pitField = buildPeriodicFbm(size, size, 24, 30, 2, 0.48, 6619);
+  // Horizontally elongated subtle travertine bedding vugs (never round Swiss-cheese craters)
+  const pitField = buildPeriodicFbm(size, size, 12, 34, 2, 0.46, 6619);
 
   const lut = buildStopLut([
-    { t: 0.0, r: 196, g: 168, b: 132 },  // warm honey-sand recessed wash
-    { t: 0.28, r: 214, g: 188, b: 152 }, // sun-baked ochre-cream
-    { t: 0.55, r: 229, g: 208, b: 174 }, // warm travertine mid
+    { t: 0.0, r: 192, g: 164, b: 128 },  // warm honey-sand recessed wash
+    { t: 0.28, r: 212, g: 186, b: 149 }, // sun-baked ochre-cream
+    { t: 0.55, r: 229, g: 207, b: 173 }, // warm travertine mid
     { t: 0.78, r: 240, g: 223, b: 193 }, // pale buff limestone
-    { t: 1.0, r: 248, g: 236, b: 212 },  // chalky sunlit calcite highlight
+    { t: 1.0, r: 249, g: 237, b: 213 },  // chalky sunlit calcite highlight
   ]);
 
   const twoPi = Math.PI * 2;
@@ -347,36 +350,43 @@ function generateLimestoneSet(): {
       const p = idx * 4;
 
       const macro = macroWash[idx];
-      const warp = (warpField[idx] - 0.5) * 0.11;
+      const warp = (warpField[idx] - 0.5) * 0.085;
       const bedNoise = bedField[idx];
+      const fineStrata = strataFine[idx];
       const grain = detailGrain[idx];
       const rose = roseMottle[idx];
+      const streakRaw = weatherStreak[idx];
 
-      // Faint, heavily warped organic bedding waves (gentle variation, never stripes)
-      const wv = v + warp + Math.sin(u * twoPi * 2 + macro * 2.2) * 0.024;
+      // Painterly warped horizontal sedimentary bedding strata & gentle terraced rock ledges
+      const wv = v + warp + Math.sin(u * twoPi * 2 + macro * 2.0) * 0.018;
       const waveBroad = Math.sin(wv * twoPi * 3) * 0.5 + 0.5;
-      const waveSoft = Math.sin((wv + 0.18) * twoPi * 5 + bedNoise * 1.4) * 0.5 + 0.5;
-      const organicWave = waveBroad * 0.58 + waveSoft * 0.42;
+      const waveMid = Math.sin((wv + 0.14) * twoPi * 6 + bedNoise * 1.15) * 0.5 + 0.5;
+      const waveShelf = smoothstep(0.28, 0.72, Math.sin((wv + 0.06) * twoPi * 9 + fineStrata * 0.85) * 0.5 + 0.5);
+      const organicWave = waveBroad * 0.42 + waveMid * 0.34 + waveShelf * 0.24;
 
-      // Delicate travertine mineral pores / eroded pits clustered softly
-      const pitZone = smoothstep(0.36, 0.78, macro * 0.6 + bedNoise * 0.4);
-      const pitRaw = smoothstep(0.73, 0.90, pitField[idx]) * pitZone;
-      const microPore = smoothstep(0.78, 0.94, grain * 0.55 + pitField[idx] * 0.45) * 0.45;
+      // Drastically softened mineral pores (~70% softer than prior dimples, stretched along bedding)
+      const pitZone = smoothstep(0.42, 0.82, macro * 0.5 + bedNoise * 0.5);
+      const pitRaw = smoothstep(0.79, 0.95, pitField[idx]) * pitZone * 0.30;
+      const microPore = smoothstep(0.82, 0.96, grain * 0.55 + pitField[idx] * 0.45) * 0.14;
 
-      // Soft rose-terracotta & pale ochre mineral mottling
+      // Soft rose-terracotta, pale ochre, and subtle calcite mineral mottling
       const terracotta = smoothstep(0.56, 0.86, rose) * smoothstep(0.28, 0.74, macro);
-      const ochreWash = smoothstep(0.52, 0.85, 1 - rose) * smoothstep(0.35, 0.82, bedNoise);
-      const calciteBloom = smoothstep(0.68, 0.92, macro * 0.6 + grain * 0.4);
+      const ochreWash = smoothstep(0.50, 0.84, 1 - rose) * smoothstep(0.32, 0.80, bedNoise);
+      const calciteBloom = smoothstep(0.66, 0.92, waveShelf * 0.5 + macro * 0.5);
+      // Warm vertical rain-wash weathering streaks gently cutting across horizontal strata
+      const vertWeather = smoothstep(0.54, 0.86, streakRaw) * (0.45 + 0.55 * (1 - waveShelf));
 
-      // Restrained low-to-medium contrast tone so 3D lighting does the heavy sculpting
+      // Balanced geological tone so 3D lighting + strata ledges sculpt the cliffs cleanly
       const tone = clamp01(
         0.48
-        + (macro - 0.5) * 0.40
-        + (bedNoise - 0.5) * 0.24
-        + (organicWave - 0.5) * 0.14
-        + (grain - 0.5) * 0.14
-        - pitRaw * 0.20
-        - microPore * 0.10,
+        + (macro - 0.5) * 0.34
+        + (bedNoise - 0.5) * 0.26
+        + (organicWave - 0.5) * 0.26
+        + (fineStrata - 0.5) * 0.18
+        + (grain - 0.5) * 0.10
+        - vertWeather * 0.08
+        - pitRaw * 0.06
+        - microPore * 0.03,
       );
 
       const li = ((tone * 255) | 0) * 3;
@@ -385,30 +395,36 @@ function generateLimestoneSet(): {
       let b = lut[li + 2];
 
       if (terracotta > 0.01) {
-        const w = terracotta * 0.24;
+        const w = terracotta * 0.22;
         r = lerp(r, 218, w);
         g = lerp(g, 168, w);
         b = lerp(b, 138, w);
       }
       if (ochreWash > 0.01) {
-        const w = ochreWash * 0.20;
+        const w = ochreWash * 0.22;
         r = lerp(r, 224, w);
         g = lerp(g, 186, w);
-        b = lerp(b, 130, w);
+        b = lerp(b, 132, w);
       }
       if (calciteBloom > 0.01) {
-        const w = calciteBloom * 0.22;
+        const w = calciteBloom * 0.20;
         r = lerp(r, 249, w);
         g = lerp(g, 240, w);
         b = lerp(b, 220, w);
       }
-      // Subtle warm umber tint inside delicate eroded pores (no dark black holes)
-      const totalPit = clamp01(pitRaw + microPore * 0.6);
+      if (vertWeather > 0.01) {
+        const w = vertWeather * 0.18;
+        r = lerp(r, 186, w);
+        g = lerp(g, 152, w);
+        b = lerp(b, 118, w);
+      }
+      // Very delicate warm umber tint inside tiny mineral micro-vugs
+      const totalPit = clamp01(pitRaw + microPore * 0.5);
       if (totalPit > 0.01) {
-        const w = totalPit * 0.30;
-        r = lerp(r, 164, w);
-        g = lerp(g, 134, w);
-        b = lerp(b, 102, w);
+        const w = totalPit * 0.11;
+        r = lerp(r, 168, w);
+        g = lerp(g, 138, w);
+        b = lerp(b, 106, w);
       }
 
       aData[p] = clampByte(r);
@@ -416,15 +432,17 @@ function generateLimestoneSet(): {
       aData[p + 2] = clampByte(b);
       aData[p + 3] = 255;
 
-      // Clean multi-scale heightfield for bump + Sobel tangent normal map
+      // Sculpted sedimentary bedding heightfield (zero dimpled clay craters!)
       const h = clamp01(
-        0.54
-        + (macro - 0.5) * 0.28
-        + (bedNoise - 0.5) * 0.20
-        + (organicWave - 0.5) * 0.14
-        + (grain - 0.5) * 0.18
-        - pitRaw * 0.32
-        - microPore * 0.18,
+        0.52
+        + (macro - 0.5) * 0.22
+        + (bedNoise - 0.5) * 0.24
+        + (organicWave - 0.5) * 0.28
+        + (fineStrata - 0.5) * 0.18
+        + (grain - 0.5) * 0.10
+        - vertWeather * 0.05
+        - pitRaw * 0.09
+        - microPore * 0.04,
       );
       const hb = clampByte(h * 255);
       bData[p] = hb;
@@ -495,6 +513,27 @@ function generateLimestoneSet(): {
     });
   }
 
+  // Subtle painterly warm vertical weathering / rain-runoff streaks across strata
+  for (let i = 0; i < 42; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const hLen = 64 + rng() * 140;
+    const lw = 2.0 + rng() * 6.5;
+    const dx = (rng() - 0.5) * 5;
+    const isWarm = rng() > 0.35;
+    const color = isWarm
+      ? `rgba(182, 148, 112, ${(0.028 + rng() * 0.042).toFixed(3)})`
+      : `rgba(248, 238, 218, ${(0.025 + rng() * 0.038).toFixed(3)})`;
+    drawWrapped(size, x, y, hLen * 0.5 + 8, (ox, oy) => {
+      aCtx.strokeStyle = color;
+      aCtx.lineWidth = lw;
+      aCtx.beginPath();
+      aCtx.moveTo(ox, oy - hLen * 0.5);
+      aCtx.lineTo(ox + dx, oy + hLen * 0.5);
+      aCtx.stroke();
+    });
+  }
+
   // Faint, weathered geological joints (soft travertine micro-seams, never harsh brown cracks)
   const seamCount = 4;
   for (let f = 0; f < seamCount; f++) {
@@ -531,7 +570,7 @@ function generateLimestoneSet(): {
   }
 
   const heightFinal = extractHeightFromCanvas(bCtx, size);
-  const normal = buildNormalMapFromHeight(heightFinal, size, 2.35);
+  const normal = buildNormalMapFromHeight(heightFinal, size, 1.85);
 
   return {
     albedo: finalizeTexture(albedoCanvas, true, true),

@@ -93,76 +93,76 @@ export const BIOMES: Record<BiomeId, BiomePalette> = {
     id: 'halcyon',
     name: 'Halcyon Reach',
     sectorRoman: 'I',
-    skyZenith: '#1a5696',
-    skyMid: '#5a9ed4',
-    skyHorizon: '#f2cfa0',
-    sunColor: '#fff3cf',
-    sunHaloColor: '#ffbf6e',
-    fogColor: '#d9c5ab',
-    fogDensity: 0.00145,
+    skyZenith: '#144e92',
+    skyMid: '#559ad6',
+    skyHorizon: '#f8d098',
+    sunColor: '#fff5d4',
+    sunHaloColor: '#ffba5c',
+    fogColor: '#dec6a6',
+    fogDensity: 0.00142,
     ambientSky: '#7ec0f2',
     ambientGround: '#4e6f7a',
-    sunLightColor: '#ffe0a8',
-    sunLightIntensity: 3.3,
+    sunLightColor: '#ffdea0',
+    sunLightIntensity: 3.35,
     sunDirection: [-0.66, 0.36, -0.66],
-    oceanShallow: '#1b99a8',
-    oceanDeep: '#0c355b',
-    oceanSpecular: '#ffdfb0',
+    oceanShallow: '#189ca8',
+    oceanDeep: '#0a3358',
+    oceanSpecular: '#ffe0a8',
     cloudLit: '#fff7e8',
     cloudShadow: '#6d87aa',
-    rockTint: '#e3cfa9',
-    foliageTint: '#3a7a4a',
-    ringGlow: '#f2c15a',
+    rockTint: '#e8d2a9',
+    foliageTint: '#367c47',
+    ringGlow: '#f5c252',
   },
   saffron: {
     id: 'saffron',
     name: 'Saffron Archipelago',
     sectorRoman: 'II',
-    skyZenith: '#0f448a',
-    skyMid: '#3f8ad0',
-    skyHorizon: '#f5e1b8',
-    sunColor: '#fff9e0',
-    sunHaloColor: '#ffd97a',
-    fogColor: '#e6dcc9',
-    fogDensity: 0.00132,
-    ambientSky: '#90ccff',
-    ambientGround: '#8a8268',
-    sunLightColor: '#fff0cc',
-    sunLightIntensity: 3.5,
-    sunDirection: [0.60, 0.50, -0.62],
-    oceanShallow: '#17a0bb',
-    oceanDeep: '#082c58',
-    oceanSpecular: '#fff0c4',
-    cloudLit: '#ffffff',
-    cloudShadow: '#5d7ea6',
-    rockTint: '#ede2cb',
-    foliageTint: '#3d8645',
-    ringGlow: '#f5cc58',
+    skyZenith: '#1d4f6e',
+    skyMid: '#b58d58',
+    skyHorizon: '#ffe094',
+    sunColor: '#fff0b8',
+    sunHaloColor: '#ffae3b',
+    fogColor: '#e2bd78',
+    fogDensity: 0.00148,
+    ambientSky: '#e8c98a',
+    ambientGround: '#8f6b3a',
+    sunLightColor: '#ffd485',
+    sunLightIntensity: 3.75,
+    sunDirection: [0.55, 0.56, -0.62],
+    oceanShallow: '#15a596',
+    oceanDeep: '#09424b',
+    oceanSpecular: '#ffda88',
+    cloudLit: '#fff4d8',
+    cloudShadow: '#806a52',
+    rockTint: '#f0b868',
+    foliageTint: '#7f8c2c',
+    ringGlow: '#ffaa28',
   },
   vermilion: {
     id: 'vermilion',
     name: 'Vermilion Spire',
     sectorRoman: 'III',
-    skyZenith: '#16204c',
-    skyMid: '#6b426b',
-    skyHorizon: '#f28c52',
-    sunColor: '#ffdca3',
-    sunHaloColor: '#ff7038',
-    fogColor: '#b87868',
-    fogDensity: 0.00165,
-    ambientSky: '#9a7aa8',
-    ambientGround: '#3d3448',
-    sunLightColor: '#ffa563',
-    sunLightIntensity: 3.4,
-    sunDirection: [-0.58, 0.22, -0.78],
-    oceanShallow: '#1f6480',
-    oceanDeep: '#0d1a38',
-    oceanSpecular: '#ffaa6b',
-    cloudLit: '#ffcca0',
-    cloudShadow: '#423659',
-    rockTint: '#d89c7e',
-    foliageTint: '#2b5944',
-    ringGlow: '#f59842',
+    skyZenith: '#131642',
+    skyMid: '#783b6e',
+    skyHorizon: '#ff8559',
+    sunColor: '#ffd6a8',
+    sunHaloColor: '#ff6442',
+    fogColor: '#b56e6e',
+    fogDensity: 0.00168,
+    ambientSky: '#8c68a8',
+    ambientGround: '#3b2c44',
+    sunLightColor: '#ff9b66',
+    sunLightIntensity: 3.45,
+    sunDirection: [-0.62, 0.20, -0.76],
+    oceanShallow: '#28587a',
+    oceanDeep: '#0e1432',
+    oceanSpecular: '#ff9a72',
+    cloudLit: '#ffbe9c',
+    cloudShadow: '#3f2e5c',
+    rockTint: '#cf826f',
+    foliageTint: '#2b4f4a',
+    ringGlow: '#ff8844',
   },
 };
 
@@ -217,7 +217,7 @@ export interface HudSnapshot {
   bankAngle: number;      // radians for horizon indicator
   inThermal: boolean;
   nearMissPulse: number;  // 0..1
-  sunSurge: boolean;      // fever hyperflow active at combo >= 5
+  sunSurge: boolean;      // fever hyperflow active at combo >= 8
   diveCharge: number;     // 0..1 slingshot charge built while diving
   bestCombo: number;
   bullseyes: number;
@@ -226,6 +226,23 @@ export interface HudSnapshot {
   badges: readonly string[];
   callout: HudCallout | null;
   fps: number;
+  splitDelta?: number | null;
+  splitLabel?: string | null;
+  sectorGatesLeft?: number;
+  sunSurgeTimer?: number;
+  personalBestSplit?: number[];
+  mineWarning?: number;
+  hull?: number;
+  maxHull?: number;
+  kills?: number;
+  wave?: number;
+  enemiesAlive?: number;
+  isFiring?: boolean;
+  lockActive?: boolean;
+  lockX?: number;
+  lockY?: number;
+  lockHpRatio?: number;
+  incomingShot?: boolean;
 }
 
 export interface FlightInput {
@@ -250,7 +267,10 @@ export const WORLD_CONSTANTS = {
   BOOST_SPEED: 112,
   PLAYER_RADIUS: 1.9,
   GRAZE_MARGIN: 6.2,
-  RINGS_PER_SECTOR: 4,
-  CAMPAIGN_RINGS: 12,
-  COMBO_DURATION: 5.5,
+  RINGS_PER_SECTOR: 6,
+  CAMPAIGN_RINGS: 18,
+  RING_RADIUS: 9.0,
+  SECTOR_RING_RADIUS: 10.4,
+  RING_GRACE: 0.85,
+  COMBO_DURATION: 3.6,
 } as const;

@@ -8,6 +8,7 @@ export interface FxSystem {
   emitRollShockwave: (pos: THREE.Vector3, forward: THREE.Vector3) => void;
   emitThermalBurst: (pos: THREE.Vector3) => void;
   emitCrashExplosion: (pos: THREE.Vector3, hullHex: string) => void;
+  setCinemaMode?: (active: boolean) => void;
   reset: () => void;
   update: (
     dt: number,
@@ -44,7 +45,8 @@ const STREAK_RAD_Y_MIN = 13.5;
 const STREAK_RAD_SPAN = 24.0;
 
 // Ring shader crest position inside PlaneGeometry(2,2) local radius [0..1]
-const RING_CREST_FACTOR = 1.0 - 0.055 * 1.15;
+const DEFAULT_RING_THICKNESS = 0.020;
+const RING_CREST_FACTOR = 1.0 - DEFAULT_RING_THICKNESS * 1.15;
 
 // ---------------------------------------------------------------------------
 // Internal Canvas Textures (zero external imports)
@@ -68,7 +70,7 @@ function makeGlowTexture(): THREE.CanvasTexture {
       for (let x = 0; x < size; x++) {
         const dx = (x - half) / half;
         const dy = (y - half) / half;
-        const r = Math.sqrt(dx * dx + dy * dy);
+        const r = Math.sqrt(Math.max(0, dx * dx + dy * dy));
         const idx = (y * size + x) * 4;
         if (r >= 1.0) {
           data[idx] = 255;
@@ -146,13 +148,13 @@ function makePollenTexture(): THREE.CanvasTexture {
       for (let x = 0; x < size; x++) {
         const dx = (x - half) / half;
         const dy = (y - half) / half;
-        const r = Math.sqrt(dx * dx + dy * dy);
+        const r = Math.sqrt(Math.max(0, dx * dx + dy * dy));
         const idx = (y * size + x) * 4;
         if (r >= 1.0) {
           data[idx + 3] = 0;
           continue;
         }
-        const g = Math.exp(-r * r * 6.2) * Math.pow(1.0 - r * r, 1.4);
+        const g = Math.exp(-r * r * 6.2) * Math.pow(Math.max(0, 1.0 - r * r), 1.4);
         data[idx] = 255;
         data[idx + 1] = Math.round(248 - r * 24);
         data[idx + 2] = Math.round(224 - r * 52);
@@ -184,18 +186,20 @@ function makeStreakTexture(): THREE.CanvasTexture {
     for (let y = 0; y < h; y++) {
       // Canvas y=0 is top (uv.y = 1.0 leading edge), y=h-1 is bottom (uv.y = 0.0 tail)
       const v = 1.0 - y / (h - 1);
-      // Tapered slipstream profile: crisp leading taper, soft elongated tail
-      const lead = Math.pow(Math.max(0.0, 1.0 - v), 0.72);
-      const tail = Math.pow(Math.max(0.0, v), 1.35);
-      const lengthAlpha = Math.min(1.0, lead * tail * 3.15);
+      // Tapered slipstream profile: gentle leading taper, soft elongated tail
+      const lead = Math.pow(Math.max(0.0, 1.0 - v), 0.92);
+      const tail = Math.pow(Math.max(0.0, v), 1.55);
+      const lengthAlpha = Math.min(1.0, lead * tail * 2.75);
       // Width narrows delicately toward both tips
-      const widthEnvelope = 0.14 + 0.86 * Math.sin(Math.pow(v, 0.78) * Math.PI);
+      const widthEnvelope = 0.14 + 0.86 * Math.sin(Math.pow(Math.max(0.0, v), 0.78) * Math.PI);
 
       for (let x = 0; x < w; x++) {
         const u = Math.abs((x - halfW) / halfW);
         const normX = u / Math.max(0.08, widthEnvelope);
         const crossAlpha =
-          normX >= 1.0 ? 0.0 : Math.exp(-normX * normX * 4.4) * Math.pow(1.0 - normX * normX, 1.2);
+          normX >= 1.0
+            ? 0.0
+            : Math.exp(-normX * normX * 3.1) * Math.pow(Math.max(0.0, 1.0 - normX * normX), 1.55);
         const alpha = Math.min(1.0, lengthAlpha * crossAlpha);
         const idx = (y * w + x) * 4;
         data[idx] = 255;
@@ -222,7 +226,7 @@ function makeSilkPetalGeometry(): THREE.BufferGeometry {
     const y = pos.getY(i);
     const yn = y / 0.34; // [-1, 1]
     // Taper to crisp silk diamond/leaf silhouette
-    const taper = Math.max(0.04, 1.0 - Math.pow(Math.abs(yn), 1.45));
+    const taper = Math.max(0.04, 1.0 - Math.pow(Math.max(0, Math.abs(yn)), 1.45));
     // Gentle painterly camber curve along length and across spine
     const camberZ = -yn * yn * 0.09 + Math.abs(x) * 0.14;
     pos.setXYZ(i, x * taper * 1.15, y, camberZ);
@@ -289,8 +293,8 @@ function createPointParticleMaterial(
 }
 
 /**
- * Crisp golden-brass ripple ring rendered with NormalBlending so the glider
- * inside the aperture remains 100% razor-sharp with ZERO white-out bloom.
+ * Crisp razor-thin antique-gold/ivory shockwave ring rendered with NormalBlending
+ * so the glider inside the aperture stays 100% razor-sharp with ZERO white-out bloom.
  */
 function createShockRingMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -299,9 +303,9 @@ function createShockRingMaterial(): THREE.ShaderMaterial {
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
-      uColor: { value: new THREE.Color('#e8be63') },
+      uColor: { value: new THREE.Color('#e2be6e') },
       uOpacity: { value: 0.0 },
-      uThickness: { value: 0.055 },
+      uThickness: { value: DEFAULT_RING_THICKNESS },
       uSeed: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -319,19 +323,21 @@ function createShockRingMaterial(): THREE.ShaderMaterial {
       varying vec2 vLocal;
       void main() {
         float r = length(vLocal);
-        if (r > 1.0) discard;
-        float crest = 1.0 - uThickness * 1.15;
+        if (r < 0.001 || r > 1.0) discard;
+        float thick = max(0.004, uThickness);
+        float crest = 1.0 - thick * 1.15;
         float dist = abs(r - crest);
-        float outerBand = 1.0 - smoothstep(0.0, uThickness * 1.08, dist);
-        float coreLine = 1.0 - smoothstep(0.0, uThickness * 0.34, dist);
+        float outerBand = 1.0 - smoothstep(0.0, thick * 0.92, dist);
+        float coreLine = 1.0 - smoothstep(0.0, thick * 0.28, dist);
         float ang = atan(vLocal.y, vLocal.x);
-        float shimmer = 0.84 + 0.16 * sin(ang * 9.0 + uSeed);
-        vec3 coreHighlight = min(uColor * 1.22 + vec3(0.05, 0.04, 0.01), vec3(0.96));
-        vec3 col = mix(uColor, coreHighlight, coreLine * 0.42);
-        col = clamp(col, 0.0, 0.96);
-        float a = (outerBand * 0.56 + coreLine * 0.52) * shimmer * uOpacity;
+        float shimmer = 0.90 + 0.10 * sin(ang * 12.0 + uSeed);
+        // Antique gold rim blending into a razor-sharp ivory core
+        vec3 antiqueGold = mix(clamp(uColor, 0.0, 0.96), vec3(0.87, 0.72, 0.38), 0.38);
+        vec3 ivoryCore = vec3(0.96, 0.93, 0.84);
+        vec3 col = clamp(mix(antiqueGold, ivoryCore, coreLine * 0.72), 0.0, 0.96);
+        float a = (outerBand * 0.26 + coreLine * 0.78) * shimmer * uOpacity;
         if (a < 0.004) discard;
-        gl_FragColor = vec4(col, min(a, 0.55));
+        gl_FragColor = vec4(col, min(a, 0.68));
       }
     `,
   });
@@ -366,7 +372,7 @@ function createWindConeMaterial(): THREE.ShaderMaterial {
       varying vec2 vUv;
       void main() {
         float edge = sin(vUv.y * 3.14159265);
-        float edgeMask = pow(max(0.0, edge), 2.1);
+        float edgeMask = pow(max(0.0001, edge), 2.1);
         float helixA = 0.55 + 0.45 * sin(vUv.x * 37.699 + vUv.y * 11.0 + uScroll);
         float helixB = 0.72 + 0.28 * cos(vUv.x * 18.85 - vUv.y * 7.5 + uScroll * 0.65);
         float a = edgeMask * helixA * helixB * uOpacity;
@@ -418,7 +424,8 @@ function createStreakRibbonMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
         vTint = clamp(aTint, 0.0, 0.96);
 
         vec3 center = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        vec3 axis = normalize(uAxis);
+        float axisLen = length(uAxis);
+        vec3 axis = axisLen > 0.0001 ? uAxis / axisLen : vec3(0.0, 0.0, -1.0);
 
         vec3 toCam = cameraPosition - center;
         float camDist = length(toCam);
@@ -456,9 +463,95 @@ function createStreakRibbonMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
       void main() {
         if (vFade <= 0.004) discard;
         vec4 tex = texture2D(uMap, vUv);
-        float a = min(tex.a * vFade, 0.20);
+        float a = min(tex.a * vFade, 0.14);
         if (a <= 0.004) discard;
         gl_FragColor = vec4(vTint * tex.rgb, a);
+      }
+    `,
+  });
+}
+
+/**
+ * Bloom-safe screen-space peripheral radial speed streaks for boost & high-speed Surge.
+ * Strictly confined to outer viewport perimeter (zero center wash, NormalBlending, RGB <= 0.92).
+ */
+function createRadialSpeedMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uIntensity: { value: 0.0 },
+      uTime: { value: 0.0 },
+      uAspect: { value: 1.6 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uIntensity;
+      uniform float uTime;
+      uniform float uAspect;
+      varying vec2 vUv;
+
+      float hash11(float p) {
+        p = fract(p * 0.1031);
+        p *= p + 33.33;
+        p *= p + p;
+        return fract(p);
+      }
+
+      void main() {
+        if (uIntensity <= 0.004) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        vec2 pe = vec2(p.x * mix(1.0, max(0.5, uAspect), 0.22), p.y);
+        float dist = length(pe);
+
+        // Strictly outer viewport edges — center 78% stays completely clear
+        float radialMask = smoothstep(0.78, 1.14, dist);
+        if (radialMask <= 0.001) discard;
+
+        float ang = (abs(pe.x) + abs(pe.y)) > 0.0001 ? atan(pe.y, pe.x) : 0.0;
+        float angNorm = (ang + 3.14159265) / 6.2831853;
+
+        // Primary fine champagne-ivory peripheral needles
+        float n1 = 78.0;
+        float id1 = floor(angNorm * n1);
+        float f1 = abs(fract(angNorm * n1) - 0.5) * 2.0;
+        float h1 = hash11(id1 + 17.3);
+        float keep1 = step(0.45, h1);
+        float spd1 = 2.8 + h1 * 2.8;
+        float slide1 = fract(dist * 0.85 - uTime * spd1 + h1 * 7.1);
+        float len1 = smoothstep(0.06, 0.40, slide1) * (1.0 - smoothstep(0.56, 0.96, slide1));
+        float width1 = 0.075 + 0.095 * radialMask;
+        float line1 = (1.0 - smoothstep(0.0, width1, f1)) * keep1 * len1;
+
+        // Secondary longer warm-gold outer slipstream needles
+        float n2 = 44.0;
+        float id2 = floor(angNorm * n2 + 0.37);
+        float f2 = abs(fract(angNorm * n2 + 0.37) - 0.5) * 2.0;
+        float h2 = hash11(id2 + 91.7);
+        float keep2 = step(0.62, h2);
+        float spd2 = 3.9 + h2 * 2.4;
+        float slide2 = fract(dist * 0.65 - uTime * spd2 + h2 * 4.9);
+        float len2 = smoothstep(0.08, 0.46, slide2) * (1.0 - smoothstep(0.62, 0.98, slide2));
+        float width2 = 0.06 + 0.08 * radialMask;
+        float line2 = (1.0 - smoothstep(0.0, width2, f2)) * keep2 * len2;
+
+        float streak = clamp(line1 * 0.68 + line2 * 0.82, 0.0, 1.0) * radialMask;
+        if (streak <= 0.004) discard;
+
+        // Warm champagne-gold / ivory (#fff1d2 linearized, strictly bloom-safe <= 0.92)
+        vec3 champagne = vec3(0.92, 0.82, 0.60);
+        vec3 ivory = vec3(0.92, 0.87, 0.74);
+        vec3 col = clamp(mix(champagne, ivory, h1 * 0.55 + 0.2), 0.0, 0.92);
+        float alpha = clamp(streak * uIntensity * 0.075, 0.0, 0.075);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -857,7 +950,7 @@ export function createFxSystem(): FxSystem {
       const side = Math.cos(a) < 0 ? -1 : 1;
       a = Math.PI * 1.5 + side * (0.46 + Math.random() * 0.42);
     }
-    const t = Math.pow(Math.random(), 0.72); // slightly favors mid-outer frame
+    const t = Math.pow(Math.max(0, Math.random()), 0.72); // slightly favors mid-outer frame
     const rx = STREAK_RAD_X_MIN + t * STREAK_RAD_SPAN;
     const ry = STREAK_RAD_Y_MIN + t * (STREAK_RAD_SPAN * 0.68);
     streakOffsets[index * 3] = Math.cos(a) * rx;
@@ -894,6 +987,20 @@ export function createFxSystem(): FxSystem {
   streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   streakMesh.renderOrder = 4;
   group.add(streakMesh);
+
+  // ---- 8. Peripheral Radial Speed Streaks (outer screen edges during boost / Surge) ----
+  const radialSpeedGeo = new THREE.PlaneGeometry(2, 2);
+  const radialSpeedMat = createRadialSpeedMaterial();
+  const radialSpeedMesh = new THREE.Mesh(radialSpeedGeo, radialSpeedMat);
+  radialSpeedMesh.frustumCulled = false;
+  radialSpeedMesh.renderOrder = 20;
+  radialSpeedMesh.visible = false;
+  radialSpeedMesh.onBeforeRender = (_renderer, _scene, camera) => {
+    if (camera instanceof THREE.PerspectiveCamera && Number.isFinite(camera.aspect) && camera.aspect > 0.1) {
+      radialSpeedMat.uniforms.uAspect.value = camera.aspect;
+    }
+  };
+  group.add(radialSpeedMesh);
 
   // Pre-allocated scratch math objects (ZERO per-frame allocations)
   const scratchMat4 = new THREE.Matrix4();
@@ -1026,7 +1133,7 @@ export function createFxSystem(): FxSystem {
   ): void {
     const r = rings[ringCursor];
     ringCursor = (ringCursor + 1) % RING_MAX;
-    const clampedMax = Math.min(0.55, maxOpacity);
+    const clampedMax = Math.min(0.68, Math.max(0, maxOpacity));
     r.mesh.position.copy(pos);
     r.mesh.quaternion.copy(quat);
     r.mesh.scale.set(s0, s0, 1);
@@ -1135,88 +1242,89 @@ export function createFxSystem(): FxSystem {
   // Public Burst Emitters
   // ---------------------------------------------------------------------------
 
-  function emitRingBurst(pos: THREE.Vector3, colorHex = '#e8be63'): void {
+  function emitRingBurst(pos: THREE.Vector3, colorHex = '#e2be6e'): void {
     scratchColor.set(colorHex);
-    // Keep ring tint rich and bloom-safe
-    const cr = Math.min(0.94, scratchColor.r);
-    const cg = Math.min(0.9, scratchColor.g);
-    const cb = Math.min(0.76, scratchColor.b);
+    // Keep ring tint rich and strictly bloom-safe
+    const cr = Math.min(0.94, Math.max(0.0, scratchColor.r));
+    const cg = Math.min(0.9, Math.max(0.0, scratchColor.g));
+    const cb = Math.min(0.76, Math.max(0.0, scratchColor.b));
 
-    // Single crisp golden-brass ripple ring starting at outer rim (r = 10.5 -> 19.0)
-    // Leaves the entire ring center aperture 100% razor-sharp around the glider!
+    // ONE crisp razor-thin antique-gold/ivory shockwave ring expanding from outer rim
+    // Leaves the entire center aperture 100% razor-sharp around the glider!
     scratchQuat.identity();
     spawnRing(
       pos,
       scratchQuat,
       colorHex,
-      10.5 / RING_CREST_FACTOR,
-      19.0 / RING_CREST_FACTOR,
-      0.52,
-      0.055,
-      0.5,
+      10.6 / RING_CREST_FACTOR,
+      19.6 / RING_CREST_FACTOR,
+      0.44,
+      DEFAULT_RING_THICKNESS,
+      0.64,
     );
 
-    // Perimeter ring of crisp outward-expanding gold sparks (NO center blob!)
-    const sparkCount = 26;
+    // Tight radial ember & crisp ivory-gold spark burst along the rim (NO blurry center blob!)
+    const sparkCount = 32;
     for (let i = 0; i < sparkCount; i++) {
-      const a = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
+      const a = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.1;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const startR = 11.4 + (Math.random() - 0.5) * 1.1;
-      const spd = 9.5 + Math.random() * 11.0;
-      const isWarmWhite = i % 4 === 0;
+      const startR = 11.2 + (Math.random() - 0.5) * 0.7;
+      const spd = 13.5 + Math.random() * 11.5;
+      const isIvory = i % 3 === 0;
+      const isEmber = i % 5 === 0;
       spawnBillboard(
         glowPool,
         pos.x + ca * startR,
         pos.y + sa * startR,
-        pos.z + (Math.random() - 0.5) * 0.6,
+        pos.z + (Math.random() - 0.5) * 0.4,
         ca * spd,
         sa * spd,
-        (Math.random() - 0.5) * 5.0 - 2.0,
-        isWarmWhite ? 0.94 : cr,
-        isWarmWhite ? 0.9 : cg,
-        isWarmWhite ? 0.72 : cb,
-        0.46 + Math.random() * 0.3,
-        0.06,
-        0.44 + Math.random() * 0.28,
-        2.3,
-        1.4,
-        isWarmWhite ? 0.56 : 0.5,
+        (Math.random() - 0.5) * 3.8 - 2.4,
+        isIvory ? 0.95 : isEmber ? 0.94 : cr,
+        isIvory ? 0.91 : isEmber ? 0.62 : cg,
+        isIvory ? 0.78 : isEmber ? 0.28 : cb,
+        isIvory ? 0.28 + Math.random() * 0.16 : 0.34 + Math.random() * 0.2,
+        0.03,
+        0.26 + Math.random() * 0.18,
+        2.9,
+        1.2,
+        isIvory ? 0.6 : 0.52,
       );
     }
 
-    // Fluttering painted silk petals ejected radially from the brass rim
+    // Tight fluttering painted silk petals ejected cleanly from the brass rim
     scratchColorB.copy(scratchColor).lerp(warmIvoryColor, 0.55);
-    const petalCount = 18;
+    const petalCount = 14;
     for (let i = 0; i < petalCount; i++) {
-      const a = (i / petalCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const a = (i / petalCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const startR = 10.9 + Math.random() * 1.4;
-      const spd = 6.5 + Math.random() * 7.5;
+      const startR = 11.0 + Math.random() * 1.1;
+      const spd = 7.2 + Math.random() * 6.5;
       const col = i % 3 === 0 ? scratchColor : i % 3 === 1 ? scratchColorB : silkCoralColor;
       spawnPetal(
         pos.x + ca * startR,
         pos.y + sa * startR,
-        pos.z + (Math.random() - 0.5) * 0.8,
+        pos.z + (Math.random() - 0.5) * 0.6,
         ca * spd,
-        sa * spd + 1.2,
-        (Math.random() - 0.5) * 5.5,
+        sa * spd + 1.0,
+        (Math.random() - 0.5) * 4.5,
         col,
-        0.9 + Math.random() * 0.45,
-        1.05 + Math.random() * 0.45,
-        0.95 + Math.random() * 0.55,
-        1.75,
+        0.82 + Math.random() * 0.38,
+        0.95 + Math.random() * 0.4,
+        0.88 + Math.random() * 0.45,
+        1.9,
         1.6,
-        3.0,
+        2.8,
       );
     }
   }
 
   function emitShardPickup(pos: THREE.Vector3): void {
-    // Delicate warm champagne-gold expanding glint ring (r: 0.7 -> 2.4, crisp 0.32s fade)
+    // Crisp razor-thin champagne-gold glint ring (r: 0.7 -> 2.4, 0.30s fade)
     scratchQuat.identity();
-    spawnRing(pos, scratchQuat, '#ffda78', 0.7, 2.4, 0.32, 0.06, 0.36);
+    spawnRing(pos, scratchQuat, '#e8c46f', 0.7, 2.4, 0.3, 0.026, 0.44);
 
     // 8 delicate jewel-like bokeh chime motes
     for (let i = 0; i < 8; i++) {
@@ -1272,13 +1380,19 @@ export function createFxSystem(): FxSystem {
     scratchDir.copy(dir);
     if (scratchDir.lengthSq() < 0.001) {
       scratchDir.set(0, 0, -1);
+    } else {
+      scratchDir.normalize();
     }
-    scratchDir.normalize().negate();
+    scratchDir.negate();
 
     // Orthonormal basis for tight trailing spray cone
     const ref = Math.abs(scratchDir.y) < 0.9 ? yAxis : xAxis;
-    scratchOrthoA.crossVectors(scratchDir, ref).normalize();
-    scratchOrthoB.crossVectors(scratchDir, scratchOrthoA).normalize();
+    scratchOrthoA.crossVectors(scratchDir, ref);
+    if (scratchOrthoA.lengthSq() < 1e-6) scratchOrthoA.set(1, 0, 0);
+    else scratchOrthoA.normalize();
+    scratchOrthoB.crossVectors(scratchDir, scratchOrthoA);
+    if (scratchOrthoB.lengthSq() < 1e-6) scratchOrthoB.set(0, 1, 0);
+    else scratchOrthoB.normalize();
 
     for (let i = 0; i < 22; i++) {
       const spreadA = (Math.random() - 0.5) * 0.34;
@@ -1336,8 +1450,9 @@ export function createFxSystem(): FxSystem {
     scratchDir.copy(forward);
     if (scratchDir.lengthSq() < 0.001) {
       scratchDir.set(0, 0, -1);
+    } else {
+      scratchDir.normalize();
     }
-    scratchDir.normalize();
     scratchQuat.setFromUnitVectors(zAxis, scratchDir);
 
     // Position sleek tapered vortex ring cleanly behind the wings
@@ -1357,13 +1472,17 @@ export function createFxSystem(): FxSystem {
     cone.life = 0;
     cone.maxLife = 0.38;
 
-    // Subtle delicate ivory-gold wind ripple ring trailing behind wings
-    spawnRing(scratchPos, scratchQuat, '#f0e2c2', 2.6, 8.8, 0.4, 0.048, 0.28);
+    // Crisp razor-thin ivory-gold wind ripple ring trailing behind wings
+    spawnRing(scratchPos, scratchQuat, '#f0e2c2', 2.6, 8.8, 0.38, 0.022, 0.36);
 
     // Fine trailing vortex motes on the outer wingtip wake radius
     const ref = Math.abs(scratchDir.y) < 0.9 ? yAxis : xAxis;
-    scratchOrthoA.crossVectors(scratchDir, ref).normalize();
-    scratchOrthoB.crossVectors(scratchDir, scratchOrthoA).normalize();
+    scratchOrthoA.crossVectors(scratchDir, ref);
+    if (scratchOrthoA.lengthSq() < 1e-6) scratchOrthoA.set(1, 0, 0);
+    else scratchOrthoA.normalize();
+    scratchOrthoB.crossVectors(scratchDir, scratchOrthoA);
+    if (scratchOrthoB.lengthSq() < 1e-6) scratchOrthoB.set(0, 1, 0);
+    else scratchOrthoB.normalize();
 
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
@@ -1394,11 +1513,9 @@ export function createFxSystem(): FxSystem {
   }
 
   function emitThermalBurst(pos: THREE.Vector3): void {
-    // Rising delicate emerald & warm gold updraft rings
+    // Single crisp rising emerald-gold updraft shockwave ring
     scratchQuat.setFromAxisAngle(xAxis, -Math.PI / 2);
-    spawnRing(pos, scratchQuat, '#7cd4c8', 3.4, 11.2, 0.72, 0.055, 0.36, 11.0);
-    scratchPos.set(pos.x, pos.y - 1.6, pos.z);
-    spawnRing(scratchPos, scratchQuat, '#ebd082', 2.4, 8.6, 0.62, 0.06, 0.3, 14.0);
+    spawnRing(pos, scratchQuat, '#88d6c4', 3.4, 11.4, 0.68, 0.024, 0.44, 11.5);
 
     // Rising swirling emerald-gold silk leaf petals
     for (let i = 0; i < 14; i++) {
@@ -1476,11 +1593,9 @@ export function createFxSystem(): FxSystem {
   }
 
   function emitCrashExplosion(pos: THREE.Vector3, hullHex: string): void {
-    // Crisp golden-amber blast ripples (bloom-safe NormalBlending)
+    // Crisp razor-thin golden-amber blast ripple (bloom-safe NormalBlending)
     scratchQuat.identity();
-    spawnRing(pos, scratchQuat, '#e0a94c', 3.0, 20.0, 0.72, 0.08, 0.52);
-    scratchQuat.setFromAxisAngle(xAxis, -Math.PI / 2);
-    spawnRing(pos, scratchQuat, '#edd8ad', 3.5, 18.0, 0.62, 0.085, 0.42);
+    spawnRing(pos, scratchQuat, '#e0a94c', 3.0, 20.0, 0.68, 0.032, 0.58);
 
     // Rich ember & spark flash (capped linear RGB & alpha to avoid white-out)
     for (let i = 0; i < 42; i++) {
@@ -1584,9 +1699,26 @@ export function createFxSystem(): FxSystem {
     hasPrevPos = false;
     streakAxis.set(0, 0, -1);
     smoothStreakOpacity = 0;
+    smoothRadialIntensity = 0;
+    radialSpeedMat.uniforms.uIntensity.value = 0;
+    radialSpeedMesh.visible = false;
   }
 
   let smoothStreakOpacity = 0;
+  let smoothRadialIntensity = 0;
+  let cinemaMode = false;
+
+  function setCinemaMode(active: boolean): void {
+    cinemaMode = Boolean(active);
+    if (cinemaMode) {
+      smoothRadialIntensity = 0;
+      radialSpeedMat.uniforms.uIntensity.value = 0;
+      radialSpeedMesh.visible = false;
+      const softened = Math.min(0.14, smoothStreakOpacity * 0.3);
+      streakMat.uniforms.uOpacity.value = softened;
+      streakMesh.visible = softened > 0.012;
+    }
+  }
 
   function update(
     dt: number,
@@ -1596,7 +1728,8 @@ export function createFxSystem(): FxSystem {
     boosting: boolean,
     inThermal: boolean,
   ): void {
-    const safeDt = Math.min(dt, 0.05);
+    const safeDt = Math.max(0, Math.min(dt, 0.05));
+    const safeSpeedRatio = Number.isFinite(speedRatio) ? Math.max(0, speedRatio) : 0;
 
     updateBillboardPool(glowPool, safeDt);
     updateBillboardPool(puffPool, safeDt);
@@ -1613,8 +1746,8 @@ export function createFxSystem(): FxSystem {
         r.mesh.visible = false;
         continue;
       }
-      const t = r.life / r.maxLife;
-      const eased = 1 - Math.pow(1 - t, 3);
+      const t = Math.min(1, Math.max(0, r.life / r.maxLife));
+      const eased = 1 - Math.pow(Math.max(0, 1 - t), 3);
       const s = r.startScale + (r.endScale - r.startScale) * eased;
       r.mesh.scale.set(s, s, 1);
       r.mesh.position.y += r.riseSpeed * safeDt;
@@ -1631,8 +1764,8 @@ export function createFxSystem(): FxSystem {
         c.mesh.visible = false;
         continue;
       }
-      const t = c.life / c.maxLife;
-      const eased = 1 - Math.pow(1 - t, 2.4);
+      const t = Math.min(1, Math.max(0, c.life / c.maxLife));
+      const eased = 1 - Math.pow(Math.max(0, 1 - t), 2.4);
       const sXY = 0.95 + eased * 2.4;
       const sZ = 0.85 + eased * 1.15;
       c.mesh.scale.set(sXY, sXY, sZ);
@@ -1672,7 +1805,7 @@ export function createFxSystem(): FxSystem {
       pollenPos[i3 + 2] = pz;
 
       const shimmer = 0.68 + 0.32 * Math.sin(elapsed * 2.2 + ph * 2.7);
-      const thermalLift = inThermal ? 1.18 : 0.92 + speedRatio * 0.18;
+      const thermalLift = inThermal ? 1.18 : 0.92 + safeSpeedRatio * 0.18;
       pollenAlpha[i] = Math.min(0.38, pollenBaseAlpha[i] * shimmer * thermalLift);
     }
     (pollenGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
@@ -1685,32 +1818,38 @@ export function createFxSystem(): FxSystem {
       if (distSq > 0.01 && distSq < 900) {
         scratchDir.normalize();
         const blend = 1 - Math.exp(-safeDt * 10);
-        streakAxis.lerp(scratchDir, blend).normalize();
+        streakAxis.lerp(scratchDir, blend);
+        if (streakAxis.lengthSq() > 1e-6) {
+          streakAxis.normalize();
+        } else {
+          streakAxis.set(0, 0, -1);
+        }
       }
     }
     prevPlayerPos.copy(playerPos);
     hasPrevPos = true;
 
-    // Update tapered curved air-stream ribbons (delicate translucent <= 0.20)
+    // Update tapered curved air-stream ribbons (delicate translucent <= 0.14, 0.3x in Cinema Orbit)
     const targetStreakOpacity = boosting
-      ? 0.19
-      : speedRatio > 0.28
-        ? 0.09 + Math.min(1.0, (speedRatio - 0.28) / 0.72) * 0.06
-        : Math.max(0.0, (speedRatio / 0.28) * 0.09);
+      ? 0.135
+      : safeSpeedRatio > 0.28
+        ? 0.065 + Math.min(1.0, (safeSpeedRatio - 0.28) / 0.72) * 0.045
+        : Math.max(0.0, (safeSpeedRatio / 0.28) * 0.065);
     smoothStreakOpacity = THREE.MathUtils.lerp(
       smoothStreakOpacity,
       targetStreakOpacity,
       1 - Math.exp(-safeDt * 7.5),
     );
-    streakMat.uniforms.uOpacity.value = Math.min(0.2, smoothStreakOpacity);
+    const effectiveStreakOpacity = smoothStreakOpacity * (cinemaMode ? 0.3 : 1.0);
+    streakMat.uniforms.uOpacity.value = Math.min(0.14, effectiveStreakOpacity);
     streakMat.uniforms.uAxis.value.copy(streakAxis);
-    streakMat.uniforms.uLenScale.value = 0.9 + speedRatio * 0.8 + (boosting ? 0.65 : 0.0);
+    streakMat.uniforms.uLenScale.value = 0.9 + safeSpeedRatio * 0.8 + (boosting ? 0.65 : 0.0);
     streakMat.uniforms.uWidthScale.value = boosting ? 1.0 : 0.85;
     streakMat.uniforms.uTime.value = elapsed;
-    streakMesh.visible = smoothStreakOpacity > 0.012;
+    streakMesh.visible = effectiveStreakOpacity > 0.012;
 
     if (streakMesh.visible) {
-      const flowSpeed = 72 + speedRatio * 100 + (boosting ? 88 : 0);
+      const flowSpeed = 72 + safeSpeedRatio * 100 + (boosting ? 88 : 0);
       for (let i = 0; i < STREAK_COUNT; i++) {
         const i3 = i * 3;
         streakOffsets[i3 + 2] += flowSpeed * safeDt;
@@ -1726,6 +1865,25 @@ export function createFxSystem(): FxSystem {
         streakMesh.setMatrixAt(i, scratchMat4);
       }
       streakMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update subtle bloom-safe peripheral radial speed streaks during boost / high-speed Surge
+    // Strictly hidden during Cinema 3/4 orbit mode
+    if (cinemaMode) {
+      smoothRadialIntensity = 0;
+      radialSpeedMat.uniforms.uIntensity.value = 0;
+      radialSpeedMesh.visible = false;
+    } else {
+      const surgeRamp = Math.max(0, Math.min(1, (safeSpeedRatio - 0.72) / 0.28));
+      const targetRadialIntensity = boosting ? 1.0 : surgeRamp * 0.6;
+      smoothRadialIntensity = THREE.MathUtils.lerp(
+        smoothRadialIntensity,
+        targetRadialIntensity,
+        1 - Math.exp(-safeDt * 6.5),
+      );
+      radialSpeedMat.uniforms.uIntensity.value = smoothRadialIntensity;
+      radialSpeedMat.uniforms.uTime.value = elapsed;
+      radialSpeedMesh.visible = smoothRadialIntensity > 0.01;
     }
   }
 
@@ -1756,6 +1914,9 @@ export function createFxSystem(): FxSystem {
 
     streakGeo.dispose();
     streakMat.dispose();
+
+    radialSpeedGeo.dispose();
+    radialSpeedMat.dispose();
   }
 
   return {
@@ -1766,6 +1927,7 @@ export function createFxSystem(): FxSystem {
     emitRollShockwave,
     emitThermalBurst,
     emitCrashExplosion,
+    setCinemaMode,
     reset,
     update,
     dispose,

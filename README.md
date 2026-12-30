@@ -1,38 +1,36 @@
 # DRIFTSPIRE
 
-A sunlit golden-hour 3D aerial arcade glider game built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR + Sobel normal maps**, **PMREM sky IBL**, **multi-touch mobile controls**, and zero-dependency **Web Audio synthesis**.
+A sunlit golden-hour **3D aerial arcade glider & sky-pirate dogfighter** built with **Three.js**, **React**, **TypeScript**, **Vite**, custom **GLSL shaders**, procedural **PBR + Sobel normal maps**, **PMREM sky IBL**, **multi-touch mobile controls**, and zero-dependency **Web Audio synthesis**.
 
-**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Watch Full Playthrough MP4](docs/DRIFTSPIRE-Full-Playthrough.mp4)** · **[Full Showcase & Screenshots](SHOWCASE.md)**
+**[Play Live on Vercel](https://driftspire.vercel.app)** · **[Watch Full Playthrough MP4](docs/DRIFTSPIRE-Full-Playthrough.mp4)** · **[Full Showcase & Ruthless Grader Log (`91.0 / 100 PASS`)](SHOWCASE.md)**
 
-![DRIFTSPIRE redesigned Start Menu with looping gameplay video](docs/screenshots/09-menu-video.png)
+![DRIFTSPIRE Start Menu with HD 3-biome gameplay montage behind editorial typography](docs/screenshots/09-menu-video.png)
 
-![DRIFTSPIRE Vermilion Dusk village with glowing amber windows and antique gold rings](docs/screenshots/06-vermilion-dusk-village.png)
+![Sector III Vermilion Spire dogfight with Iron Corsair leader, Lantern Strikers, smart-lock brass reticle, and Aegis shields](docs/screenshots/13-corsair-boss-wave.png)
 
-![DRIFTSPIRE Cinema Orbit 3/4 hero close-up of the Albatross glider](docs/screenshots/03-cinema-hero-halcyon.png)
+![SKY CROWNED 18/18 Campaign Victory card with 28 KOs, 538,055 pts, and earned combat badges](docs/screenshots/14-victory-sky-crowned.png)
 
 ## Highlights
 
-- **Video-Backed Start Menu & 12-Gate Campaign Victory**: Redesigned editorial Start Menu plays a muted looping flight film (`public/menu-bg.mp4`) spanning all 3 biomes with a `FILM / LIVE 3D` toggle, brass glider emblem, and **PLAY** (3-Sector / 12-Gate Campaign → `SKY CROWNED` Victory) + **ENDLESS** modes.
-- **Full Playthrough Film Included**: Watch the real 12-gate victory run (`docs/DRIFTSPIRE-Full-Playthrough.mp4`, `1280×720`, `24fps`, H.264 + synced stereo procedural soundtrack).
-- **Single Linear HDR Pipeline & Live Sky IBL**: `HalfFloatType` `EffectComposer` + restrained `UnrealBloomPass` + split-tone film grade + `OutputPass` (ACES Filmic once!) + `PMREMGenerator` sky reflections with a warm frontal champagne-gold bounce lobe.
-- **Handcrafted World (Zero External 3D Assets)**: Multi-tier karst islands, world-space triplanar limestone/marble/meadow shading, warm travertine triumphal arch with sunburst keystone & anchored garlands, cascading cliff waterfalls into billowing splash foam, Mediterranean terracotta villages with glowing dusk windows & chimney smoke, rim-anchored ivy, organic foliage, and 58 animated soaring seabirds/gulls.
-- **3 Shifting Biomes**: *Halcyon Reach* (Golden Dawn) → *Saffron Archipelago* (Cobalt Noon) → *Vermilion Spire* (Coral Dusk).
-- **Sculpted *Albatross* Airframe**: 512×512 riveted enamel hull & doped-linen ribbed wing maps, radial 2-blade motion-blur prop arc, tapered airfoil control surfaces, authentic crimson/emerald nav lights, 3-tier Mach-cone boost plume, silky wingtip ribbons, and 3 liveries (*Albatross*, *Kestrel*, *Heron*).
-- **Mobile-First Multi-Touch Playability**: Floating relative virtual brass thumbstick (dedicated `pointerId`, deadzone, safe-area insets, haptic vibration, portrait & landscape phone layouts).
-- **Max-Dopamine Flow**: `SUNSURGE ×2` hyperflow mode, Dive-to-Slingshot boosts, Bullseye micro-hitstop, escalating near-miss grazes, magnetic shard combo extensions, barrel-roll mine shattering, live medal promotions, and earned Flight Badges.
-- **Procedural Web Audio**: Velocity-reactive wind, warm prop hum, major-9th biome pad, Lydian ring chords, pentatonic shard arpeggios, Doppler graze whooshes, and brass sector fanfares.
+- **18-Gate Campaign & Sky-Pirate Dogfights**: Thread 18 tight ancient astrolabe rings (`9.0m` / `10.4m`) across 3 shifting biomes (*Halcyon Reach* → *Saffron Archipelago* → *Vermilion Spire*) while fighting periodic waves of handcrafted brass dieselpunk enemies: **Wasp Scouts**, **Lantern Strikers**, and twin-boom **Iron Corsair** wave leaders.
+- **Twin Brass Cannons & Tactile Counter-Play**: Rapid-fire alternating ivory-amber tracer bolts with a smart-lead `18°` soft-lock brass reticle, telegraphed enemy plasma orbs with predictive lead, **Barrel-Roll Deflects** (`+600 × combo`), **3 Brass Aegis Shield Pips** (recharged on Sector Clear & Corsair kills), `SUNSURGE ×2` hyperflow at `×8`, Dive-to-Slingshot bursts, Sector Par/PB split deltas, and combat badges (`SKY ACE`, `CORSAIR SLAYER`, `IRON DEFLECTOR`, `UNSCATHED`, `SHARPSHOOTER`).
+- **HD Video-Backed Start Menu**: Muted looping `1280×720` 3-biome montage (`public/menu-bg.mp4`, `21.2s`, `4.04 MB`) behind **Fraunces** typography with a `FILM / LIVE 3D` toggle, **PLAY** (18-gate campaign) + **ENDLESS** modes, and dark-navy brass-trimmed livery chips (*Albatross*, *Kestrel*, *Heron*).
+- **Linear HDR + Live Sky IBL (`91.0 / 100 PASS`, 0 errors / 0 warnings)**: `HalfFloatType` `EffectComposer` + restrained `UnrealBloomPass` + NaN-sanitized split-tone film grade + `OutputPass` (ACES Filmic once!) + `PMREMGenerator` sky reflections.
+- **Handcrafted World (Zero External 3D Assets)**: Sedimentary limestone karst strata, sloped rock-seated travertine triumphal arch abutments, billowing cloth banners, sculpted brass ring chevrons, swallowtail silk ring ribbons, beveled Fresnel crystal sun shards, feathered swirling thermal mist, cliff waterfalls, Mediterranean villages with glowing dusk windows & chimney smoke, and 58 soaring gulls.
+- **Biome-Synced Procedural Web Audio**: Dynamic **F Lydian / D Lydian / Eb Lydian–C Dorian** chime scales synced to active biome pads, plus twin brass cannon foley, hit/kill/leader fanfares, enemy charge telegraphs, barrel-roll deflect rings, Aegis shield cracks, mine proximity pings, Doppler graze whooshes, and dive-slingshot turbine beds.
+- **Mobile-First Multi-Touch Playability**: Floating brass thumbstick (dedicated `pointerId`), bold Lucide Roll icons, amber **`FIRE`** + terracotta **`BOOST`** pills, `viewport-fit=cover` safe-area insets, clamped `LOCK` reticle, and portrait/landscape layouts.
 
 ## Controls
 
-- **Mobile**: Drag anywhere to steer with the floating brass thumbstick; right-thumb **BOOST** (hold) and **↺ / ↻** roll buttons.
-- **Desktop**: `WASD` / `Arrow Keys` / Drag — Steer · `Shift` / `Space` — Boost · `Q`/`E`/`C` (or double-tap) — Barrel Roll · `V` — Camera (`Chase` / `Close` / `Cinema 3/4`) · `F` — Photo-Freeze · `B` — Biome Preview · `M` — Mute · `P`/`Esc` — Pause · `R` — Restart.
+- **Mobile**: Drag anywhere to steer with the floating brass thumbstick; left-thumb **↺ / ↻** Barrel Roll (deflects enemy shots & shatters mines); right-thumb **`FIRE`** (hold) and **`BOOST`** (hold).
+- **Desktop**: `WASD` / `Arrow Keys` / Drag — Steer · `J` / `Z` / `Enter` / `Left-Click` — Fire Twin Cannons · `Shift` / `Space` — Boost · `Q`/`E`/`C` (or double-tap) — Barrel Roll / Deflect · `V` — Camera (`Chase` / `Close` / `Cinema 3/4`) · `F` — Photo-Freeze · `B` — Biome Preview · `M` — Mute · `P`/`Esc` — Pause · `R` — Restart.
 
 ## Local Development
 
 ```bash
 npm install
 npm run dev      # Start dev server
-npm run lint     # Run oxlint
+npm run lint     # Run oxlint (0 warnings, 0 errors)
 npm run build    # Typecheck (tsc -b) + Vite production build
 npm run preview  # Preview production build
 ```

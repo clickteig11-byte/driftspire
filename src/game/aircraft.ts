@@ -6,6 +6,7 @@ export interface AircraftRig {
   root: THREE.Group;           // Move/rotate this group in world space (nose faces -Z)
   trailGroup: THREE.Group;     // Add directly to scene root (world-space wingtip ribbons)
   setLivery: (id: LiveryId) => void;
+  setDiveCharge?: (charge: number) => void;
   resetTrails: () => void;
   setVisible: (visible: boolean) => void;
   update: (
@@ -76,15 +77,16 @@ interface WingStation {
 }
 
 function sampleWingStation(s: number): WingStation {
-  const xAbs = WING_ROOT_X + s * (WING_SPAN_HALF - WING_ROOT_X);
-  const chord = THREE.MathUtils.lerp(WING_ROOT_CHORD, WING_TIP_CHORD, Math.pow(s, 0.88));
-  const zLead = -0.66 + s * 0.64 + Math.pow(s, 2.4) * 0.14;
+  const safeS = Math.max(0, s);
+  const xAbs = WING_ROOT_X + safeS * (WING_SPAN_HALF - WING_ROOT_X);
+  const chord = THREE.MathUtils.lerp(WING_ROOT_CHORD, WING_TIP_CHORD, Math.pow(safeS, 0.88));
+  const zLead = -0.66 + safeS * 0.64 + Math.pow(safeS, 2.4) * 0.14;
   const zCenter = zLead + chord * 0.5;
   const zTrail = zLead + chord;
-  const yBase = 0.04 + Math.sin(s * Math.PI * 0.62) * 0.24 - Math.pow(s, 2.5) * 0.03;
-  const twist = -s * 0.04;
-  const thickness = THREE.MathUtils.lerp(0.16, 0.09, s);
-  const camber = THREE.MathUtils.lerp(0.032, 0.015, s);
+  const yBase = 0.04 + Math.sin(safeS * Math.PI * 0.62) * 0.24 - Math.pow(safeS, 2.5) * 0.03;
+  const twist = -safeS * 0.04;
+  const thickness = THREE.MathUtils.lerp(0.16, 0.09, safeS);
+  const camber = THREE.MathUtils.lerp(0.032, 0.015, safeS);
   return { xAbs, chord, zLead, zCenter, zTrail, yBase, twist, thickness, camber };
 }
 
@@ -139,7 +141,7 @@ function createHullLiveryMap(livery: LiveryConfig): THREE.CanvasTexture {
   toneGrad.addColorStop(0.0, rgba(shadeRgb(hullRgb, 0.96), 0.35));
   toneGrad.addColorStop(0.25, rgba(shadeRgb(hullRgb, 1.07), 0.45));
   toneGrad.addColorStop(0.5, rgba(shadeRgb(hullRgb, 0.96), 0.35));
-  toneGrad.addColorStop(0.75, rgba(shadeRgb(hullRgb, 0.84), 0.55));
+  toneGrad.addColorStop(0.75, rgba(shadeRgb(hullRgb, 0.90), 0.42));
   toneGrad.addColorStop(1.0, rgba(shadeRgb(hullRgb, 0.96), 0.35));
   ctx.fillStyle = toneGrad;
   ctx.fillRect(0, 0, size, size);
@@ -691,7 +693,7 @@ function createWingBumpMap(): THREE.CanvasTexture {
   for (let x = 0; x < size; x++) {
     const phase = ((x / size) * ribCount) % 1;
     // Raised ridge right on the rib, smooth taut concave dip in the bay between ribs
-    const ribCrest = Math.exp(-Math.pow(Math.min(phase, 1 - phase) / 0.08, 2));
+    const ribCrest = Math.exp(-Math.pow(Math.max(0, Math.min(phase, 1 - phase) / 0.08), 2));
     const scallop = -Math.sin(phase * Math.PI) * 0.42;
     const hVal = Math.round(128 + ribCrest * 48 + scallop * 34);
     for (let y = 0; y < size; y++) {
@@ -970,7 +972,8 @@ function createPropBlurTexture(): THREE.CanvasTexture {
       const f = i / (steps - 1); // 0 = leading edge crest, 1 = feathered tail
       const a0 = baseAngle - f * sweepRad;
       const a1 = a0 - sweepRad / steps - 0.01;
-      const env = Math.pow(1 - f, 1.55) * (0.28 + 0.72 * Math.sin(Math.min(1, f * 9) * Math.PI * 0.5));
+      const env =
+        Math.pow(Math.max(0, 1 - f), 1.55) * (0.28 + 0.72 * Math.sin(Math.min(1, f * 9) * Math.PI * 0.5));
 
       // Warm cream sunlit air streak
       const strokeGrad = ctx.createRadialGradient(cx, cy, maxR * 0.18, cx, cy, maxR * 0.96);
@@ -1082,7 +1085,7 @@ function buildFuselageGeometry(): THREE.BufferGeometry {
 
       // Smooth dorsal racing spine ridge toward the tail
       if (sy > 0.15 && s.dorsalPinch > 0) {
-        const ridge = Math.pow(sy, 3.6);
+        const ridge = Math.pow(Math.max(0, sy), 3.6);
         y += ridge * s.dorsalPinch * 0.27;
         x *= 1 - ridge * s.dorsalPinch * 0.2;
       }
@@ -1190,7 +1193,7 @@ function buildWingletGeometry(side: 1 | -1): THREE.BufferGeometry {
   for (let i = 0; i <= segs; i++) {
     const s = i / segs;
     const x = side * (WING_SPAN_HALF - 0.04 + Math.sin(s * Math.PI * 0.5) * 0.22);
-    const y = 0.245 + Math.pow(s, 1.15) * 0.52;
+    const y = 0.245 + Math.pow(Math.max(0, s), 1.15) * 0.52;
     const chord = THREE.MathUtils.lerp(0.43, 0.16, s);
     const zCenter = 0.34 + s * 0.28;
     const thickness = THREE.MathUtils.lerp(0.11, 0.08, s);
@@ -1271,7 +1274,7 @@ function buildAirfoilWedgeGeometry(
       } else {
         const u = -cosA; // 0 at hinge -> 1 at sharp trailing edge
         z = u * chord;
-        const taper = Math.pow(1 - u, 0.88);
+        const taper = Math.pow(Math.max(0, 1 - u), 0.88);
         y = sinA * halfT * Math.max(0.08, taper);
       }
 
@@ -1538,12 +1541,12 @@ function buildTrailRibbonGeometry(): THREE.BufferGeometry {
 // ---------------------------------------------------------------------------
 
 /**
- * Sleek golden-blue-white tapered Mach-cone jet with subtle shock-diamond pulses.
- * tier: 'outer' golden envelope | 'mid' cyan-blue Mach diamond core | 'inner' white-hot needle
+ * Crisp tapered sapphire-to-ivory-gold Mach-diamond boost plume with visible standing-wave pulse energy.
+ * tier: 'outer' deep sapphire sheath | 'mid' cobalt Mach-diamond core | 'inner' ivory-gold needle
  */
 function createPlumeMaterial(tier: 'outer' | 'mid' | 'inner'): THREE.ShaderMaterial {
-  const hotHex = tier === 'inner' ? '#ffffff' : tier === 'mid' ? '#c8f2ff' : '#ffe8a8';
-  const coolHex = tier === 'inner' ? '#9be7ff' : tier === 'mid' ? '#3d9cff' : '#ff942e';
+  const hotHex = tier === 'inner' ? '#fff8e2' : tier === 'mid' ? '#fff0c4' : '#5ca2ff';
+  const coolHex = tier === 'inner' ? '#82beff' : tier === 'mid' ? '#2472f0' : '#184bb8';
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -1553,6 +1556,7 @@ function createPlumeMaterial(tier: 'outer' | 'mid' | 'inner'): THREE.ShaderMater
       uTime: { value: 0 },
       uIntensity: { value: 0.45 },
       uTier: { value: tier === 'inner' ? 2.0 : tier === 'mid' ? 1.0 : 0.0 },
+      uDiveCharge: { value: 0 },
       uColorHot: { value: new THREE.Color(hotHex) },
       uColorCool: { value: new THREE.Color(coolHex) },
     },
@@ -1562,15 +1566,29 @@ function createPlumeMaterial(tier: 'outer' | 'mid' | 'inner'): THREE.ShaderMater
       varying vec3 vViewDir;
       uniform float uTime;
       uniform float uIntensity;
+      uniform float uTier;
       void main() {
         vUv = uv;
         vec3 pos = position;
-        float tip = 1.0 - uv.y;
-        float wobble = sin(uTime * 42.0 - uv.y * 14.0) * 0.011 * tip * uIntensity;
+        float base = clamp(uv.y, 0.0, 1.0);
+        float tip = 1.0 - base;
+        float wobble = sin(uTime * 46.0 - base * 15.0) * 0.008 * tip * uIntensity;
         pos.x += wobble;
+
+        // Physical standing-wave Mach-diamond radial pulse along the mid core
+        if (uTier > 0.5 && uTier < 1.5) {
+          float wave = sin(base * 28.0 - uTime * 36.0);
+          float swell = 1.0 + 0.14 * wave * uIntensity * smoothstep(0.04, 0.22, base) * (1.0 - smoothstep(0.86, 1.0, base));
+          pos.xy *= swell;
+        }
+
         vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
+        vec3 nrmRaw = normalMatrix * normal;
+        float nrmLen = length(nrmRaw);
+        vNormalView = nrmLen > 0.0001 ? nrmRaw / nrmLen : vec3(0.0, 0.0, 1.0);
+
+        float vLen = length(mvPos.xyz);
+        vViewDir = vLen > 0.0001 ? (-mvPos.xyz) / vLen : vec3(0.0, 0.0, 1.0);
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -1581,28 +1599,54 @@ function createPlumeMaterial(tier: 'outer' | 'mid' | 'inner'): THREE.ShaderMater
       uniform float uTime;
       uniform float uIntensity;
       uniform float uTier;
+      uniform float uDiveCharge;
       uniform vec3 uColorHot;
       uniform vec3 uColorCool;
       void main() {
         // vUv.y = 1 at nozzle base, 0 at sharp Mach tip
-        float base = vUv.y;
-        float fresnel = pow(abs(dot(vNormalView, vViewDir)), uTier > 0.5 ? 0.9 : 1.45);
-        float flicker = 0.90 + 0.10 * sin(uTime * 54.0 - base * 16.0)
-                            + 0.05 * sin(uTime * 87.0 + base * 11.0);
-        // Subtle crisp Mach shock diamonds inside the jet envelope
-        float diamondWave = 0.5 + 0.5 * sin(base * 26.0 - uTime * 32.0);
+        float base = clamp(vUv.y, 0.0, 1.0);
+        float ndotv = max(0.0001, abs(dot(vNormalView, vViewDir)));
+        float fresnel = pow(ndotv, uTier > 0.5 ? 0.85 : 1.55);
+        float pulse = 0.88 + 0.12 * sin(uTime * 48.0 - base * 16.0)
+                           + 0.05 * sin(uTime * 79.0 + base * 10.0);
+
+        // Crisp standing-wave sapphire-to-ivory-gold Mach diamonds
+        float diamondWave = max(0.0001, 0.5 + 0.5 * sin(base * 28.0 - uTime * 36.0));
+        float diamondSharp = pow(diamondWave, 4.8) * smoothstep(0.05, 0.22, base) * (1.0 - smoothstep(0.86, 0.99, base));
+        float ringWave = max(0.0001, 0.5 + 0.5 * cos(base * 14.0 - uTime * 26.0));
         float diamonds = uTier > 0.5 && uTier < 1.5
-          ? 0.55 + 0.65 * pow(diamondWave, 2.8) * smoothstep(0.05, 0.85, base)
-          : 1.0;
+          ? 0.42 + 0.92 * diamondSharp + 0.18 * pow(ringWave, 3.0)
+          : uTier > 1.5
+            ? 0.82 + 0.28 * pow(diamondWave, 3.0)
+            : 0.72 + 0.28 * pow(ringWave, 2.2);
 
-        float taperAlpha = pow(smoothstep(0.0, 0.86, base), 1.35) * (1.0 - smoothstep(0.93, 1.0, base));
-        float alpha = taperAlpha * fresnel * uIntensity * flicker * (uTier < 0.5 ? 0.62 : diamonds * 0.82);
+        float taper = max(0.0001, smoothstep(0.0, 0.82, base));
+        float taperAlpha = pow(taper, 1.32) * (1.0 - smoothstep(0.92, 1.0, base));
+        float tierWeight = uTier < 0.5 ? 0.48 : (uTier < 1.5 ? 0.84 : 0.88);
+        float alpha = taperAlpha * fresnel * uIntensity * pulse * diamonds * tierWeight;
 
-        vec3 col = mix(uColorCool, uColorHot, pow(base, uTier > 1.5 ? 0.5 : 0.85));
+        vec3 ivoryGold = vec3(1.0, 0.93, 0.72);
+        vec3 col = mix(uColorCool, uColorHot, pow(max(0.0001, base), uTier > 1.5 ? 0.48 : 0.82));
         if (uTier > 0.5 && uTier < 1.5) {
-          col = mix(col, vec3(1.0, 0.98, 0.92), pow(diamondWave, 4.0) * 0.45 * base);
+          col = mix(col, ivoryGold, clamp(diamondSharp * 0.82 * (0.4 + 0.6 * base), 0.0, 1.0));
+        } else if (uTier < 0.5) {
+          // Subtle antique-gold rim kiss right at the brass venturi nozzle exit
+          float collar = smoothstep(0.80, 0.94, base) * (1.0 - smoothstep(0.94, 1.0, base));
+          col = mix(col, vec3(0.92, 0.78, 0.48), collar * 0.45);
         }
-        gl_FragColor = vec4(col * (1.05 + uIntensity * 0.48), clamp(alpha, 0.0, 0.92));
+
+        // Warm-amber dive-slingshot burner tint (clamped bloom-safe)
+        float diveMix = clamp(uDiveCharge, 0.0, 1.0);
+        if (diveMix > 0.001) {
+          vec3 amberHot = vec3(1.0, 0.84, 0.44);
+          vec3 amberCool = vec3(0.94, 0.48, 0.12);
+          vec3 diveCol = mix(amberCool, amberHot, pow(max(0.0001, base), uTier > 1.5 ? 0.5 : 0.85));
+          col = mix(col, diveCol, diveMix * 0.84);
+        }
+
+        float gain = uTier < 0.5 ? (0.84 + uIntensity * 0.20) : (0.96 + uIntensity * 0.36);
+        vec3 outCol = clamp(col * gain, 0.0, uTier < 0.5 ? 0.95 : 1.32);
+        gl_FragColor = vec4(outCol, clamp(alpha, 0.0, 0.90));
       }
     `,
   });
@@ -1617,7 +1661,8 @@ function createTrailMaterial(hexColor: string): THREE.ShaderMaterial {
     uniforms: {
       uColor: { value: new THREE.Color(hexColor) },
       uBoostMix: { value: 0 },
-      uOpacity: { value: 0.28 },
+      uDiveCharge: { value: 0 },
+      uOpacity: { value: 0.12 },
     },
     vertexShader: /* glsl */ `
       attribute float aAlpha;
@@ -1632,22 +1677,33 @@ function createTrailMaterial(hexColor: string): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uBoostMix;
+      uniform float uDiveCharge;
       uniform float uOpacity;
       varying vec2 vUv;
       varying float vAlpha;
       void main() {
-        // Silky Gaussian-like edge feather across width
+        // Silky Gaussian mist feather across ribbon width
         float across = abs(vUv.x * 2.0 - 1.0);
-        float edge = exp(-across * across * 3.4) * (1.0 - smoothstep(0.68, 1.0, across));
-        float core = exp(-across * across * 10.5);
-        float fadeTail = pow(smoothstep(1.0, 0.04, vUv.y), 1.35);
-        float fadeHead = smoothstep(0.0, 0.045, vUv.y);
-        vec3 warmIvoryGold = vec3(1.0, 0.95, 0.80);
-        vec3 col = mix(uColor, warmIvoryGold, 0.35 + core * (0.42 + uBoostMix * 0.23));
+        float edge = exp(-across * across * 4.2) * (1.0 - smoothstep(0.64, 1.0, across));
+        float core = exp(-across * across * 13.0);
+        // Safe non-inverted smoothstep to guarantee zero NaN pixels across all GPU drivers
+        float tailMask = max(0.0001, 1.0 - smoothstep(0.04, 1.0, clamp(vUv.y, 0.0, 1.0)));
+        float fadeTail = pow(tailMask, 1.65);
+        float fadeHead = smoothstep(0.0, 0.045, clamp(vUv.y, 0.0, 1.0));
+
+        vec3 softIvory = vec3(0.94, 0.91, 0.84);
+        vec3 diveAmber = vec3(0.95, 0.72, 0.36);
+        vec3 baseCol = clamp(uColor, 0.0, 0.94);
+        vec3 col = mix(baseCol, softIvory, core * (0.28 + uBoostMix * 0.44));
+        // Subtle diegetic warm-amber sheen near the wingtip when charging a dive slingshot
+        float diveNearTip = uDiveCharge * (1.0 - smoothstep(0.0, 0.45, vUv.y));
+        col = mix(col, diveAmber, clamp(diveNearTip * (0.35 + core * 0.42), 0.0, 0.72));
+        // Strictly bloom-safe linear RGB <= 0.95 so contrails never turn into laser slashes
+        col = clamp(col, 0.0, 0.95);
+
         float alpha = edge * fadeTail * fadeHead * vAlpha * uOpacity;
         if (alpha < 0.003) discard;
-        // Translucent silky max alpha ~0.52
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.52));
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.48));
       }
     `,
   });
@@ -1727,74 +1783,109 @@ export function createAircraft(
   const livery = LIVERIES[initialLivery];
   const initTex = getLiveryTextures(initialLivery);
 
+  // Only attach bumpMap when defined so Three.js never emits undefined property warnings
+  const applyBump = (
+    mat: THREE.MeshPhysicalMaterial,
+    tex: THREE.Texture | undefined,
+    scale: number,
+  ): THREE.MeshPhysicalMaterial => {
+    if (tex) {
+      mat.bumpMap = tex;
+      mat.bumpScale = scale;
+    }
+    return mat;
+  };
+
   // ---- Physically Tuned Materials (live PMREM golden-hour IBL response) ----
   const hullMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: '#ffffff',
-      map: initTex.hullMap,
-      bumpMap: hullBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.24,
-      metalness: 0.14,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 1.18,
-    }),
+    applyBump(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: initTex.hullMap,
+        emissive: new THREE.Color('#ffdfb8'),
+        emissiveMap: initTex.hullMap,
+        emissiveIntensity: 0.14,
+        roughness: 0.24,
+        metalness: 0.14,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.24,
+      }),
+      hullBumpTex,
+      0.014,
+    ),
   );
 
   const wingMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: '#ffffff',
-      map: initTex.wingMap,
-      bumpMap: wingBumpTex,
-      bumpScale: 0.02,
-      roughness: 0.36,
-      metalness: 0.08,
-      clearcoat: 0.50,
-      clearcoatRoughness: 0.20,
-      envMapIntensity: 1.05,
-    }),
+    applyBump(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: initTex.wingMap,
+        emissive: new THREE.Color('#ffdfb8'),
+        emissiveMap: initTex.wingMap,
+        emissiveIntensity: 0.12,
+        roughness: 0.36,
+        metalness: 0.08,
+        clearcoat: 0.50,
+        clearcoatRoughness: 0.20,
+        envMapIntensity: 1.1,
+      }),
+      wingBumpTex,
+      0.02,
+    ),
   );
 
   const vFinMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: '#ffffff',
-      map: initTex.vFinMap,
-      bumpMap: wingBumpTex,
-      bumpScale: 0.01,
-      roughness: 0.26,
-      metalness: 0.14,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.15,
-    }),
+    applyBump(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: initTex.vFinMap,
+        emissive: new THREE.Color('#ffdfb8'),
+        emissiveMap: initTex.vFinMap,
+        emissiveIntensity: 0.11,
+        roughness: 0.26,
+        metalness: 0.14,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.18,
+      }),
+      wingBumpTex,
+      0.01,
+    ),
   );
 
   const hTailMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: '#ffffff',
-      map: initTex.hTailMap,
-      bumpMap: wingBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.32,
-      metalness: 0.10,
-      clearcoat: 0.58,
-      clearcoatRoughness: 0.18,
-      envMapIntensity: 1.08,
-    }),
+    applyBump(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: initTex.hTailMap,
+        emissive: new THREE.Color('#ffdfb8'),
+        emissiveMap: initTex.hTailMap,
+        emissiveIntensity: 0.11,
+        roughness: 0.32,
+        metalness: 0.10,
+        clearcoat: 0.58,
+        clearcoatRoughness: 0.18,
+        envMapIntensity: 1.12,
+      }),
+      wingBumpTex,
+      0.014,
+    ),
   );
 
   const accentMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(livery.stripeHex),
-      bumpMap: wingBumpTex,
-      bumpScale: 0.01,
-      roughness: 0.26,
-      metalness: 0.14,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.12,
-    }),
+    applyBump(
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(livery.stripeHex),
+        roughness: 0.26,
+        metalness: 0.14,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.12,
+      }),
+      wingBumpTex,
+      0.01,
+    ),
   );
 
   // Brushed antique brass trim
@@ -2040,6 +2131,7 @@ export function createAircraft(
   const leftTipAnchor = new THREE.Object3D();
   const rightTipAnchor = new THREE.Object3D();
   const beaconSprites: THREE.Sprite[] = [];
+  const diveGlowSprites: THREE.Sprite[] = [];
 
   for (const side of [-1, 1] as const) {
     const wing = new THREE.Mesh(trackGeo(buildWingGeometry(side)), wingMat);
@@ -2101,6 +2193,24 @@ export function createAircraft(
     sprite.position.copy(navPos);
     root.add(sprite);
     beaconSprites.push(sprite);
+
+    // Subtle diegetic warm-amber dive-slingshot energy sheen at winglet trailing tip
+    const diveMat = trackMat(
+      new THREE.SpriteMaterial({
+        map: beaconTex,
+        color: '#f2b852',
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    const diveSprite = new THREE.Sprite(diveMat);
+    diveSprite.scale.set(0.18, 0.18, 1);
+    diveSprite.position.set(side * (WING_SPAN_HALF + 0.18), 0.76, 0.66);
+    diveSprite.visible = false;
+    root.add(diveSprite);
+    diveGlowSprites.push(diveSprite);
 
     // Attach world trail anchor cleanly to the winglet trailing peak
     const anchor = side === -1 ? leftTipAnchor : rightTipAnchor;
@@ -2230,12 +2340,12 @@ export function createAircraft(
   throat.position.set(0, 0, 0.055);
   exhaustGroup.add(throat);
 
-  // Subtle hot burner ring deep inside nozzle
+  // Subtle hot burner ring deep inside nozzle (antique ivory-gold -> sapphire-white on boost)
   const burnerRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#ffd18a',
+      color: '#f2cb78',
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -2244,8 +2354,8 @@ export function createAircraft(
   burnerRing.position.set(0, 0, 0.085);
   exhaustGroup.add(burnerRing);
 
-  // 3-tier sleek tapered Mach-cone jet (golden envelope + cyan shock-diamond core + white needle)
-  const outerPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.098, 0.008, 1.0, 18, 1, true));
+  // 3-tier crisp tapered sapphire-to-ivory-gold Mach-diamond plume
+  const outerPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.088, 0.004, 1.0, 20, 1, true));
   outerPlumeGeo.rotateX(Math.PI / 2);
   outerPlumeGeo.translate(0, 0, 0.5);
   const outerPlumeMat = trackMat(createPlumeMaterial('outer'));
@@ -2253,36 +2363,36 @@ export function createAircraft(
   outerPlume.position.set(0, 0, 0.15);
   exhaustGroup.add(outerPlume);
 
-  const midPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.066, 0.005, 0.86, 16, 1, true));
+  const midPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.058, 0.003, 0.9, 18, 12, true));
   midPlumeGeo.rotateX(Math.PI / 2);
-  midPlumeGeo.translate(0, 0, 0.43);
+  midPlumeGeo.translate(0, 0, 0.45);
   const midPlumeMat = trackMat(createPlumeMaterial('mid'));
   const midPlume = new THREE.Mesh(midPlumeGeo, midPlumeMat);
   midPlume.position.set(0, 0, 0.15);
   exhaustGroup.add(midPlume);
 
-  const innerPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.003, 0.46, 12, 1, true));
+  const innerPlumeGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.002, 0.56, 14, 1, true));
   innerPlumeGeo.rotateX(Math.PI / 2);
-  innerPlumeGeo.translate(0, 0, 0.23);
+  innerPlumeGeo.translate(0, 0, 0.28);
   const innerPlumeMat = trackMat(createPlumeMaterial('inner'));
   const innerPlume = new THREE.Mesh(innerPlumeGeo, innerPlumeMat);
   innerPlume.position.set(0, 0, 0.15);
   exhaustGroup.add(innerPlume);
 
-  // Tight warm exhaust nozzle halo sprite (no chunky white cotton ball)
+  // Tight refined exhaust nozzle halo sprite (bloom-safe antique-gold -> sapphire shimmer)
   const exhaustHaloMat = trackMat(
     new THREE.SpriteMaterial({
       map: beaconTex,
-      color: '#ffb454',
+      color: '#e8c47a',
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.2,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   );
   const exhaustHalo = new THREE.Sprite(exhaustHaloMat);
-  exhaustHalo.position.set(0, 0, 0.20);
-  exhaustHalo.scale.set(0.42, 0.42, 1);
+  exhaustHalo.position.set(0, 0, 0.19);
+  exhaustHalo.scale.set(0.32, 0.32, 1);
   exhaustGroup.add(exhaustHalo);
 
   root.add(exhaustGroup);
@@ -2314,15 +2424,23 @@ export function createAircraft(
   const scratchRightPos = new THREE.Vector3();
   const scratchWingDir = new THREE.Vector3();
   const scratchQuat = new THREE.Quaternion();
+  const burnerCruiseColor = new THREE.Color('#e8be66');
+  const burnerDiveColor = new THREE.Color('#ffaa38');
+  const burnerBoostColor = new THREE.Color('#a8d2ff');
+  const haloCruiseColor = new THREE.Color('#e2be72');
+  const haloBoostColor = new THREE.Color('#6ca8ff');
+  const haloDiveColor = new THREE.Color('#ffa634');
 
   let trailInitialized = false;
   let smoothSteerX = 0;
   let smoothSteerY = 0;
   let smoothBoostMix = 0;
+  let explicitDiveCharge = 0;
+  let smoothDiveCharge = 0;
   let propAngle = 0;
   let emitAccum = 0;
-  let currentTrailWidth = 0.095;
-  let currentTrailOpacity = 0.26;
+  let currentTrailWidth = 0.044;
+  let currentTrailOpacity = 0.11;
 
   function writeTrailGeometry(tb: TrailBuffer): void {
     const posAttr = tb.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -2338,7 +2456,7 @@ export function createAircraft(
       const sy = tb.sides[i * 3 + 1];
       const sz = tb.sides[i * 3 + 2];
       // Ribbon softly fans out along wake before dissolving
-      const taper = THREE.MathUtils.lerp(1.0, 1.55, i / (TRAIL_SEGMENTS - 1));
+      const taper = THREE.MathUtils.lerp(1.0, 1.32, i / (TRAIL_SEGMENTS - 1));
       const w = tb.widths[i] * taper;
       const baseV = i * 6;
 
@@ -2391,7 +2509,12 @@ export function createAircraft(
     leftTipAnchor.getWorldPosition(scratchLeftPos);
     rightTipAnchor.getWorldPosition(scratchRightPos);
     root.getWorldQuaternion(scratchQuat);
-    scratchWingDir.set(1, 0, 0).applyQuaternion(scratchQuat).normalize();
+    scratchWingDir.set(1, 0, 0).applyQuaternion(scratchQuat);
+    if (scratchWingDir.lengthSq() > 1e-8) {
+      scratchWingDir.normalize();
+    } else {
+      scratchWingDir.set(1, 0, 0);
+    }
 
     for (const [tb, p] of [
       [leftTrail, scratchLeftPos],
@@ -2404,13 +2527,19 @@ export function createAircraft(
         tb.sides[i * 3] = scratchWingDir.x;
         tb.sides[i * 3 + 1] = scratchWingDir.y;
         tb.sides[i * 3 + 2] = scratchWingDir.z;
-        tb.widths[i] = 0.09;
+        tb.widths[i] = 0.044;
         tb.alphas[i] = 0.0;
       }
       writeTrailGeometry(tb);
     }
     trailInitialized = true;
     emitAccum = 0;
+    explicitDiveCharge = 0;
+    smoothDiveCharge = 0;
+  }
+
+  function setDiveCharge(charge: number): void {
+    explicitDiveCharge = Number.isFinite(charge) ? THREE.MathUtils.clamp(charge, 0, 1) : 0;
   }
 
   function setLivery(id: LiveryId): void {
@@ -2418,12 +2547,16 @@ export function createAircraft(
     const tex = getLiveryTextures(id);
 
     hullMat.map = tex.hullMap;
+    hullMat.emissiveMap = tex.hullMap;
     hullMat.needsUpdate = true;
     wingMat.map = tex.wingMap;
+    wingMat.emissiveMap = tex.wingMap;
     wingMat.needsUpdate = true;
     vFinMat.map = tex.vFinMap;
+    vFinMat.emissiveMap = tex.vFinMap;
     vFinMat.needsUpdate = true;
     hTailMat.map = tex.hTailMap;
+    hTailMat.emissiveMap = tex.hTailMap;
     hTailMat.needsUpdate = true;
 
     accentMat.color.set(cfg.stripeHex);
@@ -2448,12 +2581,23 @@ export function createAircraft(
     rolling: boolean,
     grazePulse: number,
   ): void {
-    const safeDt = Math.min(dt, 0.05);
+    const safeDt = Math.max(0, Math.min(dt, 0.05));
+    const safeSpeed = Number.isFinite(speedRatio) ? THREE.MathUtils.clamp(speedRatio, 0, 1.35) : 0;
+    const safeGraze = Number.isFinite(grazePulse) ? THREE.MathUtils.clamp(grazePulse, 0, 1) : 0;
     const lerpRate = 1 - Math.exp(-safeDt * 12);
 
     // Smooth control inputs for organic hinge response
     smoothSteerX = THREE.MathUtils.lerp(smoothSteerX, steerX, lerpRate);
     smoothSteerY = THREE.MathUtils.lerp(smoothSteerY, steerY, lerpRate);
+
+    // Subtle diegetic dive-slingshot charge (combines explicit setDiveCharge() with pitch dive cue)
+    const pitchDive = THREE.MathUtils.clamp((-root.rotation.x - 0.1) / 0.34, 0, 1);
+    const autoDive = pitchDive * (0.4 + 0.6 * Math.min(1, safeSpeed));
+    const targetDive = Math.max(explicitDiveCharge, autoDive);
+    smoothDiveCharge = THREE.MathUtils.lerp(smoothDiveCharge, targetDive, 1 - Math.exp(-safeDt * 8));
+    // Clear chase-distance amber burner cue ramping cleanly once diveCharge > 0.2
+    const diveCue = THREE.MathUtils.smoothstep(smoothDiveCharge, 0.18, 0.78);
+    const divePulse = 0.92 + 0.08 * Math.sin(elapsed * 20.0);
 
     // Physically accurate control surfaces:
     // Roll right (+steerX): left aileron trailing edge DOWN (+rotX), right UP (-rotX)
@@ -2467,43 +2611,75 @@ export function createAircraft(
     rudderPivot.rotation.y = THREE.MathUtils.clamp(smoothSteerX, -1, 1) * 0.36;
 
     // Spinning mahogany propeller & dynamic radial motion-blur arc disc
-    const propSpeed = 26 + speedRatio * 36 + (boosting ? 28 : 0);
+    const propSpeed = 26 + safeSpeed * 36 + (boosting ? 28 : 0);
     propAngle = (propAngle + safeDt * propSpeed) % (Math.PI * 2);
     propGroup.rotation.z = propAngle;
     blurDisc.rotation.z = propAngle * 0.42 + elapsed * 3.1;
-    propBlurMat.opacity = THREE.MathUtils.clamp(0.42 + speedRatio * 0.24 + (boosting ? 0.16 : 0), 0.34, 0.82);
+    propBlurMat.opacity = THREE.MathUtils.clamp(0.42 + safeSpeed * 0.24 + (boosting ? 0.16 : 0), 0.34, 0.82);
 
-    // Subtle pulsing navigation tip beacons
+    // Subtle pulsing navigation tip beacons + diegetic warm-amber dive-slingshot sheen
     const pulse = 0.72 + 0.28 * Math.sin(elapsed * 4.8);
+    const diveShimmer = 0.84 + 0.16 * Math.sin(elapsed * 16.0);
     for (let i = 0; i < beaconSprites.length; i++) {
-      const s = 0.22 + pulse * 0.08 + grazePulse * 0.14;
+      const s = 0.22 + pulse * 0.08 + safeGraze * 0.14;
       beaconSprites[i].scale.set(s, s, 1);
       (beaconSprites[i].material as THREE.SpriteMaterial).opacity = 0.44 + pulse * 0.28;
     }
+    for (let i = 0; i < diveGlowSprites.length; i++) {
+      const active = smoothDiveCharge > 0.025;
+      diveGlowSprites[i].visible = active;
+      if (active) {
+        const ds = 0.18 + smoothDiveCharge * 0.36 * diveShimmer + diveCue * 0.1;
+        diveGlowSprites[i].scale.set(ds, ds, 1);
+        (diveGlowSprites[i].material as THREE.SpriteMaterial).opacity = Math.min(
+          0.52,
+          (smoothDiveCharge * 0.42 + diveCue * 0.1) * diveShimmer,
+        );
+      }
+    }
 
-    // Dynamic sleek Mach-cone boost plume
-    const targetBoostMix = boosting ? 1.0 : Math.max(0, (speedRatio - 0.52) * 0.9);
+    // Dynamic crisp sapphire-to-ivory-gold Mach-diamond boost plume (warm amber on dive slingshot)
+    const targetBoostMix = boosting ? 1.0 : Math.max(0, (safeSpeed - 0.56) * 0.92);
     smoothBoostMix = THREE.MathUtils.lerp(smoothBoostMix, targetBoostMix, 1 - Math.exp(-safeDt * 9));
 
-    const plumeFlicker = 0.94 + 0.06 * Math.sin(elapsed * 58.0);
-    const outerLen = (0.38 + smoothBoostMix * 2.15 + speedRatio * 0.34) * plumeFlicker;
-    const outerRad = 0.84 + smoothBoostMix * 0.36;
+    const plumePulse = 0.91 + 0.06 * Math.sin(elapsed * 44.0) + 0.03 * Math.sin(elapsed * 73.0);
+    const outerLen = (0.34 + smoothBoostMix * 2.25 + safeSpeed * 0.26 + diveCue * 0.55) * plumePulse;
+    const outerRad = 0.78 + smoothBoostMix * 0.32 + diveCue * 0.18;
     outerPlume.scale.set(outerRad, outerRad, outerLen);
     outerPlumeMat.uniforms.uTime.value = elapsed;
-    outerPlumeMat.uniforms.uIntensity.value = 0.24 + smoothBoostMix * 0.76;
+    outerPlumeMat.uniforms.uIntensity.value = Math.min(1.0, 0.18 + smoothBoostMix * 0.82 + diveCue * 0.28);
+    outerPlumeMat.uniforms.uDiveCharge.value = diveCue;
 
-    midPlume.scale.set(outerRad * 0.86, outerRad * 0.86, outerLen * 0.92);
-    midPlumeMat.uniforms.uTime.value = elapsed * 1.12;
-    midPlumeMat.uniforms.uIntensity.value = 0.22 + smoothBoostMix * 0.86;
+    midPlume.scale.set(outerRad * 0.84, outerRad * 0.84, outerLen * 0.94);
+    midPlumeMat.uniforms.uTime.value = elapsed * 1.14;
+    midPlumeMat.uniforms.uIntensity.value = Math.min(1.06, 0.16 + smoothBoostMix * 0.9 + diveCue * 0.24);
+    midPlumeMat.uniforms.uDiveCharge.value = diveCue;
 
-    innerPlume.scale.set(outerRad * 0.80, outerRad * 0.80, outerLen * 0.62);
+    innerPlume.scale.set(outerRad * 0.76, outerRad * 0.76, outerLen * 0.68);
     innerPlumeMat.uniforms.uTime.value = elapsed * 1.28;
-    innerPlumeMat.uniforms.uIntensity.value = 0.28 + smoothBoostMix * 0.82;
+    innerPlumeMat.uniforms.uIntensity.value = Math.min(1.1, 0.22 + smoothBoostMix * 0.88 + diveCue * 0.2);
+    innerPlumeMat.uniforms.uDiveCharge.value = diveCue;
 
-    burnerRingMat.opacity = 0.22 + smoothBoostMix * 0.56;
-    const haloSize = 0.34 + smoothBoostMix * 0.52 + grazePulse * 0.22;
+    burnerRingMat.color
+      .copy(burnerCruiseColor)
+      .lerp(burnerDiveColor, diveCue * 0.85)
+      .lerp(burnerBoostColor, smoothBoostMix * (0.75 - diveCue * 0.25));
+    burnerRingMat.opacity = Math.min(
+      0.92,
+      0.2 + smoothBoostMix * 0.54 + smoothDiveCharge * 0.18 + diveCue * 0.22 * divePulse,
+    );
+
+    const haloSize =
+      0.26 + smoothBoostMix * 0.42 + smoothDiveCharge * 0.18 + diveCue * 0.44 * divePulse + safeGraze * 0.16;
     exhaustHalo.scale.set(haloSize, haloSize, 1);
-    exhaustHaloMat.opacity = 0.14 + smoothBoostMix * 0.36;
+    exhaustHaloMat.color
+      .copy(haloCruiseColor)
+      .lerp(haloDiveColor, Math.min(1, smoothDiveCharge * 0.45 + diveCue * 0.55))
+      .lerp(haloBoostColor, smoothBoostMix * (0.72 - diveCue * 0.32));
+    exhaustHaloMat.opacity = Math.min(
+      0.62,
+      0.1 + smoothBoostMix * 0.28 + smoothDiveCharge * 0.14 + diveCue * 0.28 * divePulse,
+    );
 
     // Update world-space wingtip ribbons
     if (!root.visible) return;
@@ -2515,30 +2691,48 @@ export function createAircraft(
     leftTipAnchor.getWorldPosition(scratchLeftPos);
     rightTipAnchor.getWorldPosition(scratchRightPos);
     root.getWorldQuaternion(scratchQuat);
-    scratchWingDir.set(1, 0, 0).applyQuaternion(scratchQuat).normalize();
+    scratchWingDir.set(1, 0, 0).applyQuaternion(scratchQuat);
+    if (scratchWingDir.lengthSq() > 1e-8) {
+      scratchWingDir.normalize();
+    } else {
+      scratchWingDir.set(1, 0, 0);
+    }
 
-    const excited = boosting || rolling ? 1.0 : 0.0;
+    // High-G bank / pull detection so straight cruise stays delicate silky mist whispers
+    const steerMag = Math.min(1, Math.hypot(smoothSteerX, smoothSteerY * 0.85));
+    const bankAngleG = Math.min(1, Math.abs(Math.sin(root.rotation.z)) * 1.15);
+    const highG = THREE.MathUtils.clamp((Math.max(steerMag, bankAngleG * 0.85) - 0.24) / 0.76, 0, 1);
+    const highGEased = highG * highG;
+
     const targetWidth =
-      0.092 +
-      speedRatio * 0.10 +
-      excited * 0.21 +
-      grazePulse * 0.16;
+      0.039 +
+      safeSpeed * 0.014 +
+      highGEased * 0.072 +
+      smoothDiveCharge * 0.044 +
+      (boosting ? 0.092 : 0.0) +
+      (rolling ? 0.1 : 0.0) +
+      safeGraze * 0.068;
     const targetOpacity =
-      0.22 +
-      speedRatio * 0.16 +
-      excited * 0.18 +
-      grazePulse * 0.14;
+      0.105 +
+      safeSpeed * 0.045 +
+      highGEased * 0.165 +
+      smoothDiveCharge * 0.14 +
+      (boosting ? 0.22 : 0.0) +
+      (rolling ? 0.25 : 0.0) +
+      safeGraze * 0.16;
     currentTrailWidth = THREE.MathUtils.lerp(currentTrailWidth, targetWidth, 1 - Math.exp(-safeDt * 10));
     currentTrailOpacity = THREE.MathUtils.lerp(
       currentTrailOpacity,
-      Math.min(0.52, targetOpacity),
+      Math.min(0.46, targetOpacity),
       1 - Math.exp(-safeDt * 10),
     );
 
-    const glowMix = Math.max(smoothBoostMix, rolling ? 0.85 : 0, grazePulse);
+    const glowMix = Math.max(smoothBoostMix, rolling ? 0.88 : 0, highGEased * 0.65, safeGraze);
     leftTrail.material.uniforms.uBoostMix.value = glowMix;
+    leftTrail.material.uniforms.uDiveCharge.value = smoothDiveCharge;
     leftTrail.material.uniforms.uOpacity.value = currentTrailOpacity;
     rightTrail.material.uniforms.uBoostMix.value = glowMix;
+    rightTrail.material.uniforms.uDiveCharge.value = smoothDiveCharge;
     rightTrail.material.uniforms.uOpacity.value = currentTrailOpacity;
 
     // Fixed-cadence stamp so trail length stays silky & consistent across refresh rates
@@ -2546,7 +2740,8 @@ export function createAircraft(
     const stampStep = 1 / 60;
     if (emitAccum >= stampStep) {
       emitAccum = Math.min(emitAccum - stampStep, stampStep);
-      const stampAlpha = THREE.MathUtils.clamp(0.55 + speedRatio * 0.28 + excited * 0.22 + grazePulse * 0.2, 0, 1);
+      const flare = Math.max(boosting ? 1 : 0, rolling ? 1 : 0, highGEased * 0.85, smoothDiveCharge * 0.72, safeGraze);
+      const stampAlpha = THREE.MathUtils.clamp(0.48 + safeSpeed * 0.14 + flare * 0.38, 0, 1);
       shiftAndStamp(leftTrail, scratchLeftPos, scratchWingDir, currentTrailWidth, stampAlpha);
       shiftAndStamp(rightTrail, scratchRightPos, scratchWingDir, currentTrailWidth, stampAlpha);
       writeTrailGeometry(leftTrail);
@@ -2583,6 +2778,7 @@ export function createAircraft(
     root,
     trailGroup,
     setLivery,
+    setDiveCharge,
     resetTrails,
     setVisible,
     update,

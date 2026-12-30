@@ -4,6 +4,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { createCombatSystem } from './combat';
+import type { CombatSystem } from './combat';
 
 /** Subtle linear-HDR film color grading pass: warm sunlit highlights, cool Mediterranean indigo shadows, delicate vignette & micro-grain */
 const FILM_GRADE_SHADER = {
@@ -33,7 +35,11 @@ const FILM_GRADE_SHADER = {
 
     void main() {
       vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 col = max(texel.rgb, vec3(0.0));
+      vec3 col = texel.rgb;
+      if (!(col.r >= 0.0) || !(col.r < 32.0)) col.r = 0.0;
+      if (!(col.g >= 0.0) || !(col.g < 32.0)) col.g = 0.0;
+      if (!(col.b >= 0.0) || !(col.b < 32.0)) col.b = 0.0;
+      col = clamp(col, vec3(0.0), vec3(12.0));
 
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
 
@@ -55,9 +61,9 @@ const FILM_GRADE_SHADER = {
 
       // Whisper-subtle analog film grain to eliminate sky banding
       float grain = (hash12(vUv * 1280.0 + fract(uTime * 1.7) * 57.0) - 0.5) * 0.0045;
-      col = max(col + vec3(grain), vec3(0.0));
+      col = clamp(col + vec3(grain), vec3(0.0), vec3(8.0));
 
-      gl_FragColor = vec4(col, texel.a);
+      gl_FragColor = vec4(col, clamp(texel.a, 0.0, 1.0));
     }
   `,
 };
@@ -94,7 +100,9 @@ import type { AudioEngine } from './audio.ts';
 
 const STORAGE_BEST_KEY = 'driftspire_best_score_v1';
 const STORAGE_LIVERY_KEY = 'driftspire_livery_v1';
+const STORAGE_PB_SPLITS_KEY = 'driftspire_pb_splits_v1';
 const CAMERA_ORDER: readonly CameraMode[] = ['chase', 'close', 'cinema'];
+const PAR_SPLITS: readonly number[] = [13, 25, 39];
 
 const ROLL_DURATION = 0.56;
 const ROLL_COOLDOWN = 1.25;
@@ -108,11 +116,12 @@ function damp(current: number, target: number, lambda: number, dt: number): numb
   return THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
 }
 
-function computeMedal(score: number): MedalTier {
-  if (score >= 15000) return 'ace';
-  if (score >= 8500) return 'gold';
-  if (score >= 4000) return 'silver';
-  if (score >= 1200) return 'bronze';
+function computeMedal(score: number, ringsPassed = 0, mode: GameMode = 'campaign'): MedalTier {
+  const canAce = mode !== 'campaign' || ringsPassed >= WORLD_CONSTANTS.CAMPAIGN_RINGS;
+  if (score >= 450000 && canAce) return 'ace';
+  if (score >= 320000) return 'gold';
+  if (score >= 200000) return 'silver';
+  if (score >= 100000) return 'bronze';
   return 'none';
 }
 
@@ -150,6 +159,30 @@ function writeStoredBest(score: number): void {
     window.localStorage.setItem(STORAGE_BEST_KEY, String(Math.floor(score)));
   } catch {
     // Ignore storage failures in private browsing
+  }
+}
+
+function readStoredSplits(): number[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PB_SPLITS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .slice(0, 3)
+        .map((n) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0));
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return [];
+}
+
+function writeStoredSplits(splits: readonly number[]): void {
+  try {
+    window.localStorage.setItem(STORAGE_PB_SPLITS_KEY, JSON.stringify(splits.slice(0, 3)));
+  } catch {
+    // Ignore storage failures
   }
 }
 
@@ -192,8 +225,26 @@ export class DriftspireEngine {
   private readonly environment: EnvironmentSystem;
   private readonly aircraft: AircraftRig;
   private readonly fx: FxSystem;
+  private readonly combat: CombatSystem;
   private readonly world: WorldGenSystem;
   private readonly audio: AudioEngine;
+
+  // Combat state
+  private touchFire = false;
+  private mouseFire = false;
+  private hull = 3;
+  private readonly maxHull = 3;
+  private hullInvulnTimer = 0;
+  private kills = 0;
+  private deflects = 0;
+  private corsairsKilled = 0;
+  private wave = 0;
+  private enemiesAlive = 0;
+  private lockActive = false;
+  private lockX = 0.5;
+  private lockY = 0.5;
+  private lockHpRatio = 0;
+  private incomingShot = false;
 
   // Loop & timing
   private rafId: number | null = null;
@@ -239,6 +290,12 @@ export class DriftspireEngine {
   private wasSunSurge = false;
   private previousMedal: MedalTier = 'none';
   private runBestStart = 0;
+  private personalBestSplits: number[] = readStoredSplits();
+  private runSplits: number[] = [];
+  private splitDelta: number | null = null;
+  private splitLabel: string | null = null;
+  private splitDisplayTimer = 0;
+  private mineWarning = 0;
   private combo = 1;
   private comboTimer = 0;
   private crashReason = '';
@@ -267,6 +324,7 @@ export class DriftspireEngine {
   private shakeIntensity = 0;
   private cameraFov = 58;
   private fovKick = 0;
+  private camRollLag = 0;
   private crashOrbitTime = 0;
 
   // Callout notification state
@@ -330,7 +388,7 @@ export class DriftspireEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -400,6 +458,7 @@ export class DriftspireEngine {
 
     this.fx = createFxSystem();
     this.scene.add(this.fx.group);
+    this.combat = createCombatSystem(this.scene);
 
     this.audio = createAudioEngine();
     this.audio.setVolume(this.volume);
@@ -468,7 +527,9 @@ export class DriftspireEngine {
         },
         setCamera: (mode: CameraMode) => {
           this.cameraMode = mode;
+          this.ensureFiniteCamera();
           this.updateCamera(1.0);
+          this.renderFrame();
           this.emitHud();
         },
         setBiome: (biomeId: BiomeId) => {
@@ -476,10 +537,31 @@ export class DriftspireEngine {
           this.environment.snapToBiome(biomeId);
           this.environment.refreshEnvironmentMap(this.renderer);
           this.world.setBiomeTint(biomeId);
+          this.ensureFiniteCamera();
+          this.updateCamera(1.0);
+          this.renderFrame();
           this.emitHud();
         },
         setBoost: (on: boolean) => {
           this.touchBoost = on;
+        },
+        setFire: (on: boolean) => {
+          this.touchFire = on;
+        },
+        forceWave: (sectorOverride?: number) => {
+          const hasOverride =
+            typeof sectorOverride === 'number' &&
+            Number.isFinite(sectorOverride) &&
+            sectorOverride >= 1;
+          const targetSector = hasOverride ? Math.floor(sectorOverride) : this.sector;
+          if (hasOverride) {
+            this.sector = targetSector;
+          }
+          this.combat.setVisible(true);
+          this.combat.forceSpawnWave(this.playerPos, targetSector, (z, out) =>
+            this.world.sampleCorridorPoint(z, out),
+          );
+          this.emitHud();
         },
         roll: (dir: number) => {
           this.pendingRollDir = dir >= 0 ? 1 : -1;
@@ -493,6 +575,13 @@ export class DriftspireEngine {
           if (this.calloutTimer > 0) {
             this.calloutTimer -= safeDt;
             if (this.calloutTimer <= 0) this.activeCallout = null;
+          }
+          if (this.splitDisplayTimer > 0) {
+            this.splitDisplayTimer -= safeDt;
+            if (this.splitDisplayTimer <= 0 && this.phase !== 'victory') {
+              this.splitDelta = null;
+              this.splitLabel = null;
+            }
           }
           if (this.hitstopTimer > 0) {
             this.hitstopTimer = Math.max(0, this.hitstopTimer - safeDt);
@@ -545,6 +634,7 @@ export class DriftspireEngine {
     this.mode = mode;
     this.phase = 'playing';
     this.photoFrozen = false;
+    this.runBestStart = this.bestScore;
     this.cameraMode = this.cameraMode === 'cinema' ? 'chase' : this.cameraMode;
     this.world.reset(1337 + Math.floor(Math.random() * (this.captureEnabled ? 1 : 99999)));
     this.resetFlightState(false);
@@ -566,6 +656,11 @@ export class DriftspireEngine {
     this.phase = 'playing';
     this.photoFrozen = false;
     this.cameraMode = 'chase';
+    this.hull = this.maxHull;
+    this.combat.setVisible(true);
+    for (const mine of this.world.mines) {
+      mine.mesh.visible = !mine.destroyed;
+    }
     this.pushCallout('ENDLESS SKY', 'KEEP FLYING', 'sector', 2.0);
     this.emitHud();
   }
@@ -584,6 +679,8 @@ export class DriftspireEngine {
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
     this.touchBoost = false;
+    this.touchFire = false;
+    this.mouseFire = false;
     if (this.stickEl) this.stickEl.classList.remove('is-active');
     this.emitHud();
   }
@@ -607,6 +704,8 @@ export class DriftspireEngine {
     this.pointerSteerX = 0;
     this.pointerSteerY = 0;
     this.touchBoost = false;
+    this.touchFire = false;
+    this.mouseFire = false;
     if (this.stickEl) this.stickEl.classList.remove('is-active');
     this.world.reset(1337);
     this.resetFlightState(true);
@@ -701,6 +800,11 @@ export class DriftspireEngine {
     }
   }
 
+  public setTouchFire(active: boolean): void {
+    this.audio.unlock();
+    this.touchFire = active;
+  }
+
   public triggerTouchRoll(dir: number): void {
     this.audio.unlock();
     if (this.phase === 'playing') {
@@ -730,6 +834,7 @@ export class DriftspireEngine {
     window.removeEventListener('pointercancel', this.handlePointerUpBound);
 
     this.audio.dispose();
+    this.combat.dispose();
     this.fx.dispose();
     this.aircraft.dispose();
     this.world.dispose();
@@ -775,6 +880,27 @@ export class DriftspireEngine {
     this.wasSunSurge = false;
     this.previousMedal = 'none';
     this.runBestStart = this.bestScore;
+    this.runSplits = [];
+    this.splitDelta = null;
+    this.splitLabel = null;
+    this.splitDisplayTimer = 0;
+    this.mineWarning = 0;
+    this.hull = this.maxHull;
+    this.hullInvulnTimer = 0;
+    this.kills = 0;
+    this.deflects = 0;
+    this.corsairsKilled = 0;
+    this.wave = 0;
+    this.enemiesAlive = 0;
+    this.lockActive = false;
+    this.lockX = 0.5;
+    this.lockY = 0.5;
+    this.lockHpRatio = 0;
+    this.incomingShot = false;
+    this.touchFire = false;
+    this.mouseFire = false;
+    this.combat.reset();
+    this.combat.setVisible(!isTitleAttract);
     this.combo = 1;
     this.comboTimer = 0;
     this.crashReason = '';
@@ -800,10 +926,15 @@ export class DriftspireEngine {
     this.grazeCooldown = 0;
     this.shakeIntensity = 0;
     this.fovKick = 0;
+    this.camRollLag = 0;
     this.hitstopTimer = 0;
     this.crashOrbitTime = 0;
     this.activeCallout = null;
     this.calloutTimer = 0;
+
+    for (const mine of this.world.mines) {
+      mine.mesh.visible = !mine.destroyed;
+    }
 
     this.aircraft.setVisible(true);
     this.aircraft.root.position.copy(this.playerPos);
@@ -842,7 +973,7 @@ export class DriftspireEngine {
 
     // Celebrate live medal promotions mid-flight!
     if (this.phase === 'playing') {
-      const nextMedal = computeMedal(this.score);
+      const nextMedal = computeMedal(this.score, this.ringsPassed, this.mode);
       if (nextMedal !== this.previousMedal && nextMedal !== 'none') {
         this.previousMedal = nextMedal;
         const label =
@@ -860,13 +991,19 @@ export class DriftspireEngine {
     }
 
     if (this.score > this.bestScore) {
-      this.isNewBest = true;
       this.bestScore = this.score;
-      if (!this.newBestAnnounced && this.runBestStart >= 800 && this.phase === 'playing') {
-        this.newBestAnnounced = true;
-        this.audio.playSectorUp();
-        this.fx.emitRingBurst(this.playerPos, '#ffe478');
-        this.pushCallout('NEW RECORD!', this.bestScore.toLocaleString(), 'best', 2.1);
+      const qualifiesNewBest =
+        this.score > this.runBestStart &&
+        this.runBestStart >= 1000 &&
+        this.ringsPassed >= 2;
+      if (qualifiesNewBest) {
+        this.isNewBest = true;
+        if (!this.newBestAnnounced && this.phase === 'playing') {
+          this.newBestAnnounced = true;
+          this.audio.playSectorUp();
+          this.fx.emitRingBurst(this.playerPos, '#ffe478');
+          this.pushCallout('NEW RECORD!', Math.floor(this.bestScore).toLocaleString(), 'best', 2.1);
+        }
       }
     }
   }
@@ -877,12 +1014,16 @@ export class DriftspireEngine {
       this.bestCombo = this.combo;
     }
     this.comboTimer = WORLD_CONSTANTS.COMBO_DURATION;
-    this.sunSurgeActive = this.combo >= 5;
+    this.sunSurgeActive = this.combo >= 8;
     if (this.sunSurgeActive && !this.wasSunSurge && this.phase === 'playing') {
       this.wasSunSurge = true;
       this.fovKick = Math.max(this.fovKick, 6.5);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.34);
-      this.audio.playSectorUp();
+      if (this.audio.playSunSurge) {
+        this.audio.playSunSurge();
+      } else {
+        this.audio.playSectorUp();
+      }
       this.fx.emitRingBurst(this.playerPos, '#ffd85e');
       this.pushCallout('SUNSURGE ×2', 'HYPERFLOW ACTIVE', 'best', 2.0);
     }
@@ -890,13 +1031,16 @@ export class DriftspireEngine {
 
   private computeBadges(): string[] {
     const out: string[] = [];
-    if (this.score >= 15000) out.push('SKY ACE');
+    if (this.ringsPassed >= WORLD_CONSTANTS.CAMPAIGN_RINGS && this.score >= 450000) out.push('SKY ACE');
+    if (this.corsairsKilled >= 1) out.push('CORSAIR SLAYER');
+    if (this.deflects >= 1) out.push('IRON DEFLECTOR');
+    if (this.phase === 'victory' && this.hull === this.maxHull) out.push('UNSCATHED');
     if (this.bullseyes >= 2) out.push('SHARPSHOOTER');
-    if (this.bestCombo >= 5) out.push('SURGE PILOT');
+    if (this.bestCombo >= 8) out.push('SURGE PILOT');
     if (this.grazes >= 3) out.push('DAREDEVIL');
     if (this.minesShattered >= 1) out.push('MINE BREAKER');
     if (this.shardsCollected >= 15) out.push('GOLD SEEKER');
-    return out.slice(0, 3);
+    return out.slice(0, 4);
   }
 
   private onResize(): void {
@@ -1020,6 +1164,9 @@ export class DriftspireEngine {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.activePointerId !== null) return; // keep steering finger dedicated during multi-touch!
     this.audio.unlock();
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      this.mouseFire = true;
+    }
     this.activePointerId = e.pointerId;
     this.pointerActive = true;
     this.pointerOriginX = e.clientX;
@@ -1040,6 +1187,9 @@ export class DriftspireEngine {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') {
+      this.mouseFire = false;
+    }
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     this.activePointerId = null;
     this.pointerActive = false;
@@ -1160,6 +1310,14 @@ export class DriftspireEngine {
       }
     }
 
+    if (this.splitDisplayTimer > 0) {
+      this.splitDisplayTimer -= rawDt;
+      if (this.splitDisplayTimer <= 0 && this.phase !== 'victory') {
+        this.splitDelta = null;
+        this.splitLabel = null;
+      }
+    }
+
     if (this.phase === 'title') {
       this.stepAutopilot(rawDt);
     } else if (this.phase === 'playing') {
@@ -1215,6 +1373,7 @@ export class DriftspireEngine {
     this.aircraft.update(dt, this.elapsed, this.steerSmoothX, this.steerSmoothY, speedRatio, false, false, 0);
     this.world.update(dt, this.elapsed, this.playerPos.z);
     this.environment.update(dt, this.elapsed, this.playerPos);
+    this.fx.setCinemaMode?.(this.cameraMode === 'cinema');
     this.fx.update(dt, this.elapsed, this.playerPos, speedRatio, false, false);
     this.audio.updateFlight(dt, false, speedRatio * 0.4, false, false, false);
     this.updateCamera(dt);
@@ -1226,32 +1385,115 @@ export class DriftspireEngine {
 
     let input = this.readPlayerSteering();
     if (this.showcaseAutopilot) {
-      // Real-physics autopilot steering cleanly toward the next unpassed Ring Gate!
+      // Real-physics autopilot steering cleanly through the tightened 9.0m Ring Gates with mine & spire avoidance
       let nextRing = null;
       for (const r of this.world.rings) {
-        if (!r.passed && r.pos.z < this.playerPos.z + 4) {
+        if (!r.passed && r.pos.z < this.playerPos.z + 1) {
           if (!nextRing || r.pos.z > nextRing.pos.z) {
             nextRing = r;
           }
         }
       }
+      let sx = 0;
+      let sy = 0;
+      const ringDistZ = nextRing ? this.playerPos.z - nextRing.pos.z : 999;
       if (nextRing) {
-        const dz = Math.max(12, this.playerPos.z - nextRing.pos.z);
+        const dz = Math.max(8, ringDistZ);
         const dx = nextRing.pos.x - this.playerPos.x;
         const dy = nextRing.pos.y - this.playerPos.y;
-        const sx = clamp((dx / dz) * 1.9, -0.92, 0.92);
-        const sy = clamp((dy / dz) * 2.1, -0.78, 0.78);
-        input = { steerX: sx, steerY: sy, boost: input.boost || this.touchBoost };
+        const desiredYaw = Math.atan2(dx, dz);
+        const desiredPitch = Math.atan2(dy, Math.hypot(dx, dz));
+        sx = clamp(desiredYaw / 0.72, -0.98, 0.98);
+        sy = clamp(desiredPitch / 0.58, -0.88, 0.88);
       } else {
         this.world.sampleCorridorPoint(this.playerPos.z - 55, this.tmpVecA);
         const dx = this.tmpVecA.x - this.playerPos.x;
         const dy = this.tmpVecA.y - this.playerPos.y;
-        input = {
-          steerX: clamp(dx * 0.045, -0.7, 0.7),
-          steerY: clamp(dy * 0.055, -0.55, 0.55),
-          boost: input.boost || this.touchBoost,
-        };
+        sx = clamp(dx * 0.055, -0.78, 0.78);
+        sy = clamp(dy * 0.06, -0.62, 0.62);
       }
+
+      // Smooth repulsion from active sky-mines ahead (dz < 80)
+      for (const mine of this.world.mines) {
+        if (mine.destroyed) continue;
+        const dz = this.playerPos.z - mine.pos.z;
+        if (dz > -2 && dz < 80) {
+          const mx = mine.pos.x - this.playerPos.x;
+          const my = mine.pos.y - this.playerPos.y;
+          const latDist = Math.hypot(mx, my);
+          const safeDist = mine.radius + 11.5;
+          if (latDist < safeDist) {
+            const zWeight = 1 - Math.max(0, dz) / 80;
+            const lWeight = 1 - latDist / safeDist;
+            const behindGateScale = nextRing && dz > ringDistZ + 8 && dz > 28 ? 0.35 : 1.0;
+            const weight = zWeight * (0.35 + 0.65 * lWeight) * behindGateScale;
+            const inv = latDist > 0.05 ? 1 / latDist : 0;
+            let rx = inv > 0 ? -mx * inv : (this.playerPos.x >= 0 ? -1 : 1);
+            const ry = inv > 0 ? -my * inv : 0.45;
+            if (Math.abs(rx) < 0.28) rx = mx >= 0 ? -0.78 : 0.78;
+            sx = clamp(sx + rx * weight * 1.9, -1, 1);
+            sy = clamp(sy + ry * weight * 1.05, -0.92, 0.92);
+            if (dz > 0 && dz < 22 && latDist < mine.radius + 5.2 && this.rollCooldownTimer <= 0) {
+              this.pendingRollDir = mx >= 0 ? -1 : 1;
+            }
+          }
+        }
+      }
+
+      // Smooth repulsion from nearby spire, arch, bridge & island colliders
+      const lookDist = Math.min(36, Math.max(12, this.speed * 0.55));
+      this.tmpVecB.set(
+        this.playerPos.x + Math.sin(-this.yaw) * lookDist,
+        this.playerPos.y + Math.sin(this.pitch) * lookDist,
+        this.playerPos.z - lookDist,
+      );
+      const safeMargin = 14.5;
+      for (const col of this.world.colliders) {
+        const colDz = this.playerPos.z - col.pos.z;
+        if (colDz < -(col.radius + 10) || colDz > 95) continue;
+        const distNow = this.distanceToCollider(col, this.playerPos, this.tmpVecA);
+        const distLook = this.distanceToCollider(col, this.tmpVecB, this.tmpClosest);
+        const useNow = distNow <= distLook;
+        const dist = useNow ? distNow : distLook;
+        if (dist >= safeMargin) continue;
+
+        const probe = useNow ? this.playerPos : this.tmpVecB;
+        const closest = useNow ? this.tmpVecA : this.tmpClosest;
+        let nx = probe.x - closest.x;
+        let ny = probe.y - closest.y;
+        const nLen = Math.hypot(nx, ny);
+        if (nLen > 0.05) {
+          nx /= nLen;
+          ny /= nLen;
+        } else {
+          nx = this.playerPos.x >= col.pos.x ? 0.9 : -0.9;
+          ny = 0.4;
+        }
+        // Favor lateral clearing around tall cylindrical limestone spires
+        if (col.kind === 'cylinder' || col.label === 'spire') {
+          const sideSign = probe.x >= col.pos.x ? 1 : -1;
+          nx = Math.abs(nx) < 0.6 ? sideSign * 0.85 : nx;
+          ny *= 0.45;
+        }
+        const prox = clamp(1 - dist / safeMargin, 0, 1);
+        const zFactor = clamp(1 - Math.max(0, colDz) / 95, 0.25, 1);
+        const behindGateScale = nextRing && colDz > ringDistZ + 12 && distNow > 9 ? 0.35 : 1.0;
+        const urgency = distNow < 7.5 ? 2.4 : 1.65;
+        const push = prox * (0.35 + 0.65 * zFactor) * behindGateScale * urgency;
+        sx = clamp(sx + nx * push, -1, 1);
+        sy = clamp(sy + ny * push * 0.9, -0.92, 0.92);
+      }
+
+      // Soft sea-level & ceiling cushions so showcase flight stays photogenic and clear
+      if (this.playerPos.y < WORLD_CONSTANTS.MIN_FLIGHT_Y + 9) {
+        const floorWeight = clamp((WORLD_CONSTANTS.MIN_FLIGHT_Y + 9 - this.playerPos.y) / 9, 0, 1);
+        sy = clamp(sy + floorWeight * 0.9, -0.92, 0.92);
+      } else if (this.playerPos.y > WORLD_CONSTANTS.CEILING_Y - 16) {
+        const ceilWeight = clamp((this.playerPos.y - (WORLD_CONSTANTS.CEILING_Y - 16)) / 16, 0, 1);
+        sy = clamp(sy - ceilWeight * 0.85, -0.92, 0.92);
+      }
+
+      input = { steerX: sx, steerY: sy, boost: input.boost || this.touchBoost };
     }
     this.steerSmoothX = damp(this.steerSmoothX, input.steerX, 8.5, dt);
     this.steerSmoothY = damp(this.steerSmoothY, input.steerY, 8.5, dt);
@@ -1304,18 +1546,19 @@ export class DriftspireEngine {
       this.diveCharge = Math.min(1, this.diveCharge + dt * Math.abs(this.pitch) * 2.1);
     } else if (this.pitch > 0.06 && this.diveCharge >= 0.65) {
       this.diveCharge = 0;
-      this.speed = Math.min(WORLD_CONSTANTS.BOOST_SPEED, this.speed + 24);
-      this.boostEnergy = Math.min(1, this.boostEnergy + 0.3);
-      this.fovKick = Math.max(this.fovKick, 6.2);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+      this.speed = Math.min(WORLD_CONSTANTS.BOOST_SPEED, this.speed + 30);
+      this.boostEnergy = Math.min(1, this.boostEnergy + 0.36);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+      this.fovKick = Math.max(this.fovKick, 7.2);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.32);
       this.advanceCombo(1);
-      const pts = 300 * this.combo;
+      const pts = 350 * this.combo;
       this.addScore(pts);
       this.audio.playBoostStart();
       this.forwardEuler.set(this.pitch, this.yaw, 0, 'YXZ');
       this.tmpForward.set(0, 0, -1).applyEuler(this.forwardEuler).normalize();
       this.fx.emitRollShockwave(this.playerPos, this.tmpForward);
-      this.pushCallout('SLINGSHOT!', `+${pts * (this.sunSurgeActive ? 2 : 1)}`, 'roll', 1.35);
+      this.pushCallout('SLINGSHOT!', `+${(pts * (this.sunSurgeActive ? 2 : 1)).toLocaleString()}`, 'roll', 1.35);
     } else {
       this.diveCharge = Math.max(0, this.diveCharge - dt * 0.42);
     }
@@ -1449,9 +1692,130 @@ export class DriftspireEngine {
 
     if (this.phase !== 'playing') return;
 
-    // Update visuals & sound
+    // Update visuals before combat so twin cannon origins & camera lock match exact pose
     this.aircraft.root.position.copy(this.playerPos);
     this.aircraft.root.rotation.set(this.pitch, this.yaw, this.bank + rollVisualAngle, 'YXZ');
+
+    // Update aerial combat & sky-pirate enemy waves
+    this.hullInvulnTimer = Math.max(0, this.hullInvulnTimer - dt);
+    const isFiring =
+      this.touchFire ||
+      this.mouseFire ||
+      this.keys.has('KeyJ') ||
+      this.keys.has('KeyZ') ||
+      this.keys.has('Enter');
+    this.forwardEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.tmpForward.set(0, 0, -1).applyEuler(this.forwardEuler).normalize();
+    const combatRes = this.combat.update(dt, this.elapsed, {
+      playerPos: this.playerPos,
+      playerForward: this.tmpForward,
+      playerQuat: this.aircraft.root.quaternion,
+      playerSpeed: this.speed,
+      camera: this.camera,
+      isPlaying: true,
+      isFiring,
+      isRolling,
+      sector: this.sector,
+      sampleCorridorPoint: (z, out) => this.world.sampleCorridorPoint(z, out),
+      allowWaves: true,
+    });
+    this.wave = combatRes.waveNumber;
+    this.enemiesAlive = combatRes.enemiesAlive;
+    this.incomingShot = combatRes.hasIncomingShot;
+    if (combatRes.lockTarget) {
+      this.lockActive = true;
+      this.lockX = combatRes.lockTarget.x;
+      this.lockY = combatRes.lockTarget.y;
+      this.lockHpRatio = combatRes.lockTarget.hpRatio;
+    } else {
+      this.lockActive = false;
+      this.lockHpRatio = 0;
+    }
+    if (combatRes.waveSpawned) {
+      this.audio.playWaveAlert?.();
+      this.pushCallout(
+        `WAVE ${combatRes.waveNumber}`,
+        combatRes.waveNumber >= 3 ? 'CORSAIR INBOUND' : 'SKY-PIRATES',
+        'sector',
+        1.75,
+      );
+    }
+    if (combatRes.playerFired) {
+      this.audio.playCannon?.();
+    }
+    if (combatRes.enemyCharging) {
+      this.audio.playEnemyCharge?.();
+    }
+    if (combatRes.hits > 0 && combatRes.kills === 0) {
+      this.audio.playEnemyHit?.();
+    }
+    for (const ev of combatRes.scoreEvents) {
+      if (ev.isKill) {
+        this.kills++;
+        if (ev.isLeader || ev.kind === 'corsair') {
+          this.corsairsKilled++;
+        }
+        this.advanceCombo(1);
+        const pts = ev.points * this.combo;
+        this.addScore(pts);
+        this.boostEnergy = Math.min(1, this.boostEnergy + (ev.isLeader ? 0.45 : 0.16));
+        this.audio.playEnemyKill?.(ev.isLeader);
+        this.audioEvents.push({ t: this.flightElapsed, type: 'shard', arg: this.combo });
+        this.fx.emitRingBurst(ev.pos, ev.isLeader ? '#ff9d3b' : '#ffd85e');
+        if (ev.isLeader) {
+          this.hull = Math.min(this.maxHull, this.hull + 1);
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.46);
+          this.fovKick = Math.max(this.fovKick, 6.0);
+          this.pushCallout(
+            'CORSAIR DOWN!',
+            `+${(pts * (this.sunSurgeActive ? 2 : 1)).toLocaleString('en-US')} · +1 AEGIS`,
+            'best',
+            1.8,
+          );
+        } else {
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.022);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+          this.pushCallout(
+            ev.kind === 'lantern' ? 'STRIKER KO' : 'SCOUT KO',
+            `+${(pts * (this.sunSurgeActive ? 2 : 1)).toLocaleString('en-US')}`,
+            'ring',
+            1.0,
+          );
+        }
+      } else {
+        this.addScore(ev.points);
+      }
+    }
+    if (combatRes.deflected > 0) {
+      this.deflects += combatRes.deflected;
+      this.advanceCombo(1);
+      const dPts = 600 * this.combo;
+      this.addScore(dPts);
+      this.boostEnergy = Math.min(1, this.boostEnergy + 0.18);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.026);
+      this.audio.playEnemyDeflect?.();
+      this.pushCallout(
+        'DEFLECT!',
+        `+${(dPts * (this.sunSurgeActive ? 2 : 1)).toLocaleString('en-US')}`,
+        'roll',
+        1.2,
+      );
+    }
+    if (combatRes.enemyGrazed > 0 && this.grazeCooldown <= 0) {
+      this.triggerGraze(this.playerPos);
+    }
+    if (combatRes.playerDamaged > 0 && this.hullInvulnTimer <= 0 && !isRolling) {
+      this.hull = Math.max(0, this.hull - combatRes.playerDamaged);
+      this.hullInvulnTimer = 0.9;
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
+      this.audio.playHullHit?.();
+      if (this.hull <= 0) {
+        this.triggerCrash('Shot down by sky-pirates');
+        return;
+      }
+      this.pushCallout('AEGIS HIT', `${this.hull}/${this.maxHull} LEFT`, 'graze', 1.15);
+    }
 
     const speedRatio = clamp(
       (this.speed - WORLD_CONSTANTS.MIN_SPEED) / (WORLD_CONSTANTS.BOOST_SPEED - WORLD_CONSTANTS.MIN_SPEED),
@@ -1459,6 +1823,7 @@ export class DriftspireEngine {
       1,
     );
 
+    this.aircraft.setDiveCharge?.(this.diveCharge);
     this.aircraft.update(
       dt,
       this.elapsed,
@@ -1470,7 +1835,9 @@ export class DriftspireEngine {
       this.grazePulse,
     );
     this.environment.update(dt, this.elapsed, this.playerPos);
+    this.fx.setCinemaMode?.(this.cameraMode === 'cinema');
     this.fx.update(dt, this.elapsed, this.playerPos, speedRatio, this.isBoosting, this.inThermal);
+    this.audio.setDiveCharge?.(this.diveCharge);
     this.audio.updateFlight(dt, true, speedRatio, this.isBoosting, this.inThermal, false);
     this.updateCamera(dt);
   }
@@ -1480,6 +1847,7 @@ export class DriftspireEngine {
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.4);
     this.world.update(dt, this.elapsed, this.playerPos.z);
     this.environment.update(dt, this.elapsed, this.playerPos);
+    this.fx.setCinemaMode?.(this.cameraMode === 'cinema');
     this.fx.update(dt, this.elapsed, this.playerPos, 0, false, false);
     this.audio.updateFlight(dt, false, 0, false, false, false);
 
@@ -1522,37 +1890,102 @@ export class DriftspireEngine {
     );
     this.aircraft.update(dt, this.elapsed, 0, 0, speedRatio, false, false, 0.5);
     this.world.update(dt, this.elapsed, this.playerPos.z);
+    // Keep all mines hidden during victory orbit so no red spike slashes across the victory card
+    for (const mine of this.world.mines) {
+      mine.mesh.visible = false;
+    }
     this.environment.update(dt, this.elapsed, this.playerPos);
+    this.fx.setCinemaMode?.(this.cameraMode === 'cinema');
     this.fx.update(dt, this.elapsed, this.playerPos, speedRatio, false, true);
     this.audio.updateFlight(dt, false, 0.35, false, true, false);
 
     const orbit = this.victoryOrbitTime * 0.42 + Math.PI * 0.72;
     this.tmpCamTarget.set(
       this.playerPos.x + Math.sin(orbit) * 14.8,
-      this.playerPos.y + 3.8 + Math.sin(orbit * 1.1) * 1.6,
+      this.playerPos.y + 4.4 + Math.sin(orbit * 1.1) * 1.4,
       this.playerPos.z + Math.cos(orbit) * 14.2,
     );
+    // Push celebratory orbit camera cleanly clear of cliffs/spires (pull closer/higher if obstructed)
+    for (const col of this.world.colliders) {
+      const dist = this.distanceToCollider(col, this.tmpCamTarget, this.tmpClosest);
+      if (dist < 9.0) {
+        this.tmpVecC.subVectors(this.tmpCamTarget, this.tmpClosest);
+        if (this.tmpVecC.lengthSq() < 0.001) {
+          this.tmpVecC.set(0, 1, 0);
+        } else {
+          this.tmpVecC.normalize();
+        }
+        this.tmpCamTarget.addScaledVector(this.tmpVecC, 9.0 - dist);
+        // Also nudge slightly closer & higher toward player to avoid backing into another cliff
+        this.tmpCamTarget.lerp(this.playerPos, 0.25);
+        this.tmpCamTarget.y = Math.max(this.tmpCamTarget.y, this.playerPos.y + 5.2);
+      }
+    }
+    this.tmpCamTarget.y = Math.max(WORLD_CONSTANTS.OCEAN_Y + 14, this.tmpCamTarget.y);
     this.camCurrentPos.lerp(this.tmpCamTarget, 1 - Math.exp(-3.8 * dt));
     this.camCurrentLook.lerp(this.playerPos, 1 - Math.exp(-5.2 * dt));
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camCurrentLook);
+    this.ensureFiniteCamera();
+  }
+
+  private recordSectorSplit(completedSector: number): void {
+    const idx = Math.max(0, Math.min(2, completedSector - 1));
+    const currentTime = this.flightElapsed;
+    this.runSplits[idx] = currentTime;
+    const storedPb = this.personalBestSplits[idx] ?? 0;
+    const refTime = storedPb > 0 ? storedPb : (PAR_SPLITS[idx] ?? currentTime);
+    this.splitDelta = Number((currentTime - refTime).toFixed(2));
+    this.splitLabel = storedPb > 0 ? `S${completedSector} vs PB` : `S${completedSector} vs PAR`;
+    this.splitDisplayTimer = 3.2;
+    this.audio.playSplitDelta?.(this.splitDelta <= 0);
   }
 
   private triggerVictory(): void {
     this.phase = 'victory';
     this.victoryOrbitTime = 0;
     this.showcaseAutopilot = false;
+    this.mineWarning = 0;
     this.keys.clear();
     this.activePointerId = null;
     this.pointerActive = false;
     this.touchBoost = false;
+    this.touchFire = false;
+    this.mouseFire = false;
+    this.incomingShot = false;
+    this.lockActive = false;
+    this.combat.reset();
+    this.combat.setVisible(false);
     if (this.stickEl) this.stickEl.classList.remove('is-active');
+    for (const mine of this.world.mines) {
+      mine.mesh.visible = false;
+    }
+    // Record final sector split and persist any new PB sector splits
+    this.recordSectorSplit(3);
+    let splitsUpdated = false;
+    const nextPb = [...this.personalBestSplits];
+    for (let i = 0; i < 3; i++) {
+      const rt = this.runSplits[i];
+      if (typeof rt === 'number' && rt > 0 && (!nextPb[i] || rt < nextPb[i])) {
+        nextPb[i] = Number(rt.toFixed(2));
+        splitsUpdated = true;
+      }
+    }
+    if (splitsUpdated) {
+      this.personalBestSplits = nextPb;
+      writeStoredSplits(nextPb);
+    }
     this.addScore(5000);
     this.audio.playSectorUp();
     this.audioEvents.push({ t: this.flightElapsed, type: 'victory' });
     this.fx.emitRingBurst(this.playerPos, '#ffe478');
-    this.pushCallout('SKY CROWNED!', 'ALL 12 GATES CLEARED', 'best', 3.2);
-    if (this.isNewBest) {
+    this.pushCallout(
+      'SKY CROWNED!',
+      `ALL ${WORLD_CONSTANTS.CAMPAIGN_RINGS} GATES CLEARED`,
+      'best',
+      3.2,
+    );
+    if (this.bestScore > this.runBestStart) {
       writeStoredBest(this.bestScore);
     }
     this.emitHud();
@@ -1572,14 +2005,14 @@ export class DriftspireEngine {
         const dy = hitY - ring.pos.y;
         const dist = Math.hypot(dx, dy);
 
-        if (dist <= ring.radius + 1.8) {
-          const isBullseye = dist <= ring.radius * 0.42;
+        if (dist <= ring.radius + WORLD_CONSTANTS.RING_GRACE) {
+          const isBullseye = dist <= ring.radius * 0.30;
           this.world.markRingPassed(ring);
           this.ringsPassed++;
-          this.advanceCombo(isBullseye ? 2 : 1);
+          this.advanceCombo(1);
           if (isBullseye) {
             this.bullseyes++;
-            this.hitstopTimer = 0.03;
+            this.hitstopTimer = Math.max(this.hitstopTimer, 0.03);
             this.fovKick = Math.max(this.fovKick, 5.2);
           } else {
             this.fovKick = Math.max(this.fovKick, 2.8);
@@ -1598,7 +2031,7 @@ export class DriftspireEngine {
           });
           this.fx.emitRingBurst(ring.pos, isBullseye ? '#ffe885' : BIOMES[this.biomeId].ringGlow);
 
-          // Beat the 3-sector campaign at 12 Ring Gates!
+          // Beat the 3-sector campaign at 18 Ring Gates!
           if (this.mode === 'campaign' && this.ringsPassed >= WORLD_CONSTANTS.CAMPAIGN_RINGS) {
             this.triggerVictory();
             return;
@@ -1606,7 +2039,9 @@ export class DriftspireEngine {
 
           // Check Sector progression!
           if (this.ringsPassed % WORLD_CONSTANTS.RINGS_PER_SECTOR === 0) {
+            this.recordSectorSplit(this.sector);
             this.sector++;
+            this.hull = Math.min(this.maxHull, this.hull + 1);
             const nextBiome = BIOME_ORDER[(this.sector - 1) % BIOME_ORDER.length];
             this.biomeId = nextBiome;
             this.environment.setTargetBiome(nextBiome);
@@ -1633,13 +2068,13 @@ export class DriftspireEngine {
   }
 
   private checkShards(dt: number): void {
-    const magnetRange = 28;
+    const magnetRange = 14.5;
     const pickupRange = 4.9;
     for (const shard of this.world.shards) {
       if (shard.collected) continue;
       const dist = shard.pos.distanceTo(this.playerPos);
       if (dist <= magnetRange) {
-        const pull = (1 - dist / magnetRange) * 86 + 28;
+        const pull = (1 - dist / magnetRange) * 78 + 26;
         this.tmpVecB.subVectors(this.playerPos, shard.pos).normalize();
         shard.pos.addScaledVector(this.tmpVecB, pull * dt);
         shard.mesh.position.copy(shard.pos);
@@ -1664,20 +2099,31 @@ export class DriftspireEngine {
   }
 
   private checkMines(isRolling: boolean): void {
+    let closestWarn = 0;
     for (const mine of this.world.mines) {
       if (mine.destroyed) continue;
       const dist = this.playerPos.distanceTo(mine.pos);
+      // Track proximity warning for active mines ahead near the player's flight path
+      const dzAhead = this.playerPos.z - mine.pos.z;
+      if (dzAhead > -4 && dzAhead < 62) {
+        const lat = Math.hypot(mine.pos.x - this.playerPos.x, mine.pos.y - this.playerPos.y);
+        if (lat < 22) {
+          const zFactor = clamp(1 - dzAhead / 62, 0, 1);
+          const lFactor = clamp(1 - lat / 22, 0, 1);
+          closestWarn = Math.max(closestWarn, zFactor * lFactor);
+        }
+      }
       if (dist <= mine.radius + WORLD_CONSTANTS.PLAYER_RADIUS) {
         if (isRolling) {
           this.world.markMineDestroyed(mine);
           this.minesShattered++;
           this.advanceCombo(1);
-          const pts = 450 * this.combo;
+          const pts = 800 * this.combo;
           this.addScore(pts);
-          this.boostEnergy = Math.min(1, this.boostEnergy + 0.3);
-          this.hitstopTimer = 0.045;
-          this.fovKick = Math.max(this.fovKick, 5.0);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
+          this.boostEnergy = Math.min(1, this.boostEnergy + 0.32);
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
+          this.fovKick = Math.max(this.fovKick, 5.4);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
           this.audio.playMineSmash();
           this.fx.emitRingBurst(mine.pos, '#ff9852');
           this.pushCallout(
@@ -1694,6 +2140,10 @@ export class DriftspireEngine {
       } else if (dist <= mine.radius + WORLD_CONSTANTS.GRAZE_MARGIN && this.grazeCooldown <= 0) {
         this.triggerGraze(mine.pos);
       }
+    }
+    this.mineWarning = closestWarn;
+    if (closestWarn > 0.35) {
+      this.audio.playMineWarning?.();
     }
   }
 
@@ -1800,10 +2250,44 @@ export class DriftspireEngine {
     this.fx.emitCrashExplosion(this.playerPos, LIVERIES[this.livery].hullHex);
     this.audio.playCrash();
 
-    if (this.isNewBest) {
+    if (this.bestScore > this.runBestStart) {
       writeStoredBest(this.bestScore);
     }
     this.emitHud();
+  }
+
+  private ensureFiniteCamera(): void {
+    const px = Number.isFinite(this.playerPos.x) ? this.playerPos.x : 0;
+    const py = Number.isFinite(this.playerPos.y) ? this.playerPos.y : 15;
+    const pz = Number.isFinite(this.playerPos.z) ? this.playerPos.z : 22;
+    this.playerPos.set(px, py, pz);
+
+    if (
+      !Number.isFinite(this.camCurrentPos.x) ||
+      !Number.isFinite(this.camCurrentPos.y) ||
+      !Number.isFinite(this.camCurrentPos.z)
+    ) {
+      this.camCurrentPos.set(px, py + 5.4, pz + 17.5);
+    }
+    if (
+      !Number.isFinite(this.camCurrentLook.x) ||
+      !Number.isFinite(this.camCurrentLook.y) ||
+      !Number.isFinite(this.camCurrentLook.z)
+    ) {
+      this.camCurrentLook.set(px, py + 0.8, pz - 52);
+    }
+    if (
+      !Number.isFinite(this.camera.position.x) ||
+      !Number.isFinite(this.camera.position.y) ||
+      !Number.isFinite(this.camera.position.z)
+    ) {
+      this.camera.position.copy(this.camCurrentPos);
+    }
+    if (!Number.isFinite(this.cameraFov) || this.cameraFov < 40 || this.cameraFov > 90) {
+      this.cameraFov = 58;
+      this.camera.fov = 58;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private updateCamera(dt: number): void {
@@ -1831,6 +2315,7 @@ export class DriftspireEngine {
         this.camera.fov = this.cameraFov;
         this.camera.updateProjectionMatrix();
       }
+      this.ensureFiniteCamera();
       return;
     }
 
@@ -1859,14 +2344,14 @@ export class DriftspireEngine {
       this.tmpCamLook.set(this.playerPos.x, this.playerPos.y + 0.35, this.playerPos.z - 2.5);
     } else if (this.cameraMode === 'close') {
       this.tmpCamTarget.set(
-        this.playerPos.x - Math.sin(this.yaw) * 10.5,
-        this.playerPos.y + 2.8 - this.pitch * 3.0,
-        this.playerPos.z + Math.cos(this.yaw) * 11.2,
+        this.playerPos.x - Math.sin(this.yaw) * 8.6,
+        this.playerPos.y + 2.05 - this.pitch * 2.2,
+        this.playerPos.z + Math.cos(this.yaw) * 8.6,
       );
       this.tmpCamLook.set(
         this.playerPos.x + Math.sin(this.yaw) * -28,
-        this.playerPos.y + Math.sin(this.pitch) * 24 + 0.4,
-        this.playerPos.z - 44,
+        this.playerPos.y + Math.sin(this.pitch) * 22 + 0.5,
+        this.playerPos.z - 42,
       );
     } else {
       // Dynamic Chase Cam
@@ -1894,20 +2379,26 @@ export class DriftspireEngine {
       this.camera.position.y += (Math.random() - 0.5) * mag;
     }
     this.camera.lookAt(this.camCurrentLook);
-    // Subtle dutch angle bank for exhilarating flight immersion
+    // Subtle smooth dutch angle bank with lag for exhilarating flight immersion
     if (this.cameraMode !== 'cinema') {
-      this.camera.rotateZ(this.bank * 0.14);
+      const rollTarget = this.bank * (this.cameraMode === 'close' ? 0.11 : 0.14);
+      this.camRollLag = damp(this.camRollLag, rollTarget, this.cameraMode === 'close' ? 4.8 : 6.5, dt);
+      this.camera.rotateZ(this.camRollLag);
+    } else {
+      this.camRollLag = damp(this.camRollLag, 0, 6.0, dt);
     }
 
-    const targetFov = 58 + speedRatio * 14 + (this.isBoosting ? 5 : 0) + this.fovKick;
-    this.cameraFov = damp(this.cameraFov, targetFov, 5.5, dt);
+    const targetFov = Math.min(74, 58 + speedRatio * 11 + (this.isBoosting ? 4.2 : 0) + this.fovKick);
+    this.cameraFov = clamp(damp(this.cameraFov, targetFov, 5.5, dt), 52, 74);
     if (Math.abs(this.camera.fov - this.cameraFov) > 0.05) {
       this.camera.fov = this.cameraFov;
       this.camera.updateProjectionMatrix();
     }
+    this.ensureFiniteCamera();
   }
 
   private renderFrame(): void {
+    this.ensureFiniteCamera();
     if (this.gradePass) {
       this.gradePass.uniforms.uTime.value = this.elapsed;
     }
@@ -1928,6 +2419,11 @@ export class DriftspireEngine {
     const gap = Math.max(0, Math.floor(this.runBestStart - this.score));
     const pointsToBest =
       this.runBestStart >= 1200 && gap > 0 && gap <= this.runBestStart * 0.35 ? gap : 0;
+    const comboFrac = this.combo > 1 ? clamp(this.comboTimer / WORLD_CONSTANTS.COMBO_DURATION, 0, 1) : 0;
+    const sectorGatesLeft =
+      this.mode === 'campaign' && this.ringsPassed >= WORLD_CONSTANTS.CAMPAIGN_RINGS
+        ? 0
+        : WORLD_CONSTANTS.RINGS_PER_SECTOR - (this.ringsPassed % WORLD_CONSTANTS.RINGS_PER_SECTOR);
 
     this.onHudUpdate({
       phase: this.phase,
@@ -1946,7 +2442,7 @@ export class DriftspireEngine {
       isRolling: this.rollTimer > 0,
       rollCooldown: clamp(1 - this.rollCooldownTimer / ROLL_COOLDOWN, 0, 1),
       combo: this.combo,
-      comboTimer: this.combo > 1 ? clamp(this.comboTimer / WORLD_CONSTANTS.COMBO_DURATION, 0, 1) : 0,
+      comboTimer: comboFrac,
       ringsPassed: this.ringsPassed,
       shardsCollected: this.shardsCollected,
       grazes: this.grazes,
@@ -1960,7 +2456,7 @@ export class DriftspireEngine {
       bloomEnabled: this.bloomEnabled,
       volume: this.volume,
       livery: this.livery,
-      medal: computeMedal(this.score),
+      medal: computeMedal(this.score, this.ringsPassed, this.mode),
       crashReason: this.crashReason,
       reticleX: this.steerSmoothX,
       reticleY: this.steerSmoothY,
@@ -1976,6 +2472,28 @@ export class DriftspireEngine {
       badges: this.computeBadges(),
       callout: this.activeCallout,
       fps: this.currentFps,
+      splitDelta: this.splitDelta,
+      splitLabel: this.splitLabel,
+      sectorGatesLeft,
+      sunSurgeTimer: this.sunSurgeActive ? comboFrac : 0,
+      personalBestSplit: [...this.personalBestSplits],
+      mineWarning: this.mineWarning,
+      hull: this.hull,
+      maxHull: this.maxHull,
+      kills: this.kills,
+      wave: this.wave,
+      enemiesAlive: this.enemiesAlive,
+      isFiring:
+        this.touchFire ||
+        this.mouseFire ||
+        this.keys.has('KeyJ') ||
+        this.keys.has('KeyZ') ||
+        this.keys.has('Enter'),
+      lockActive: this.lockActive,
+      lockX: this.lockX,
+      lockY: this.lockY,
+      lockHpRatio: this.lockHpRatio,
+      incomingShot: this.incomingShot,
     });
   }
 }
